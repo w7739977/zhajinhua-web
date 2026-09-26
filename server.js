@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const path = require('path');
 const { loadMemberProfiles, applyMemberProfile } = require('./member-banner-core');
 const { createMemberBannerEvents } = require('./member-banner-events');
+const { buildDraftOrder, isFinalDraftChoice, resolveDraftCards } = require('./draft-mode-core');
 
 const memberProfiles = loadMemberProfiles(process.env.MEMBER_PROFILES_JSON, console.warn);
 
@@ -190,14 +191,49 @@ function sanitizeRoom(room) {
       offline: p.offline || false,
       autoBet: p.autoBet || false,
       retainedCard: p.retainedCard || false
-    }))
+    })),
+    draftMode: room.draftMode === true,
+    draft: room.draft || null,
+    discardPile: room.discardPile || null
   };
 }
 
 function broadcastRoom(roomId) {
   const room = roomStore.get(roomId);
   if (room) {
+    autoAdvanceOfflineDraft(room);
     io.to(`room:${roomId}`).emit('roomUpdate', sanitizeRoom(room));
+  }
+}
+
+// 传牌阶段：当前持有者离线时自动保留原手牌、传出传入牌（与离线托管口径一致）
+function autoAdvanceOfflineDraft(room) {
+  if (!room.draft || room.status !== 'drafting') return;
+  let guard = room.draft.order.length + 1;
+  while (guard-- > 0 && room.draft && room.status === 'drafting') {
+    const draft = room.draft;
+    const holder = room.players.find(p => p.openId === draft.order[draft.turn]);
+    if (!holder) {
+      // 传牌途中被移出的玩家：跳过其回合
+      draft.turn = (draft.turn + 1) % draft.order.length;
+      if (draft.turn === 0) draft.laps += 1;
+      return;
+    }
+    if (!(holder.offline || holder.spectating)) return;
+    const isFinal = isFinalDraftChoice(draft);
+    const { keptCard, passedCard } = resolveDraftCards(holder.card, draft.incoming, 'own');
+    holder.card = keptCard;
+    if (isFinal) {
+      room.discardPile = passedCard;
+      room.draft = null;
+      const roundPlayers = getRoundPlayers(room);
+      const nonDealer = roundPlayers.filter(p => p.openId !== room.dealerOpenId);
+      room.status = nonDealer.length === 0 ? 'opening' : 'betting';
+    } else {
+      draft.incoming = passedCard;
+      draft.turn = (draft.turn + 1) % draft.order.length;
+      if (draft.turn === 0) draft.laps += 1;
+    }
   }
 }
 
@@ -477,6 +513,8 @@ function executeResetRound(room, roomId) {
 
   room.deck = deck;
   room.publicCard = null;
+  room.draft = null;
+  room.discardPile = null;
   room.status = 'waiting';
   room.dealerOpenId = dealerOpenId;
   room.roundResult = null;
@@ -492,7 +530,7 @@ function executeResetRound(room, roomId) {
 
 app.post('/api/createRoom', (req, res) => {
   try {
-    const { playerId, nickName = '玩家', avatarUrl = '' } = req.body;
+    const { playerId, nickName = '玩家', avatarUrl = '', draftMode = false } = req.body;
     if (!playerId) return res.json({ ok: false, code: 'NO_PLAYER_ID', message: '缺少玩家ID' });
 
     const roomId = generateRoomId();
@@ -503,6 +541,7 @@ app.post('/api/createRoom', (req, res) => {
       ownerOpenId: playerId,
       dealerOpenId: playerId,
       status: 'waiting',
+      draftMode: draftMode === true,
       deck,
       publicCard: null,
       roundResult: null,
@@ -623,7 +662,8 @@ app.post('/api/deal', (req, res) => {
     }
 
     const needCard = roundPlayers.filter(p => !p.card);
-    const cardsNeeded = needCard.length + 1;
+    const draftMode = room.draftMode === true;
+    const cardsNeeded = needCard.length + (draftMode ? 2 : 1);
 
     if (room.deck.length < cardsNeeded) {
       room.deck = shuffle(createDeck());
@@ -643,7 +683,20 @@ app.post('/api/deal', (req, res) => {
       room.publicCard = room.deck.shift();
     }
 
-    room.status = 'betting';
+    if (draftMode && room.deck.length) {
+      // 传牌轮询：额外一张牌从庄家起手进入传牌流程
+      room.discardPile = null;
+      room.draft = {
+        order: buildDraftOrder(roundPlayers, room.dealerOpenId),
+        turn: 0,
+        laps: 0,
+        incoming: room.deck.shift(),
+        discard: null
+      };
+      room.status = 'drafting';
+    } else {
+      room.status = 'betting';
+    }
 
     const nonDealer = roundPlayers.filter(p => p.openId !== room.dealerOpenId);
     if (nonDealer.length === 0) {
@@ -656,6 +709,60 @@ app.post('/api/deal', (req, res) => {
   } catch (err) {
     console.error('deal error:', err);
     res.json({ ok: false, code: 'DEAL_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/draftChoose', (req, res) => {
+  try {
+    const { playerId, roomId: rawRoomId, keep } = req.body;
+    if (!playerId) return res.json({ ok: false, code: 'NO_PLAYER_ID', message: '缺少玩家ID' });
+    if (!['own', 'incoming'].includes(keep)) {
+      return res.json({ ok: false, code: 'INVALID_DRAFT_KEEP', message: '无效的保留选择' });
+    }
+
+    const roomId = String(rawRoomId || '').trim();
+    if (!roomId) return res.json({ ok: false, code: 'ROOM_ID_EMPTY', message: '房间号为空' });
+
+    const room = roomStore.get(roomId);
+    if (!room) return res.json({ ok: false, code: 'ROOM_NOT_FOUND', message: '房间不存在' });
+    if (room.status !== 'drafting' || !room.draft) {
+      return res.json({ ok: false, code: 'NOT_DRAFTING', message: '当前不在传牌阶段' });
+    }
+
+    const draft = room.draft;
+    const holderId = draft.order[draft.turn];
+    if (playerId !== holderId) {
+      return res.json({ ok: false, code: 'NOT_DRAFT_HOLDER', message: '还没轮到你传牌' });
+    }
+
+    const holder = room.players.find(p => p.openId === playerId);
+    if (!holder) return res.json({ ok: false, code: 'PLAYER_NOT_IN_ROOM', message: '玩家不在房间内' });
+    if (!holder.card || !draft.incoming) {
+      return res.json({ ok: false, code: 'DRAFT_CARDS_MISSING', message: '传牌所需手牌缺失' });
+    }
+
+    const isFinal = isFinalDraftChoice(draft);
+    const { keptCard, passedCard } = resolveDraftCards(holder.card, draft.incoming, keep);
+    holder.card = keptCard;
+
+    if (isFinal) {
+      room.discardPile = passedCard;
+      room.draft = null;
+      const roundPlayers = getRoundPlayers(room);
+      const nonDealer = roundPlayers.filter(p => p.openId !== room.dealerOpenId);
+      room.status = nonDealer.length === 0 ? 'opening' : 'betting';
+    } else {
+      draft.incoming = passedCard;
+      draft.turn = (draft.turn + 1) % draft.order.length;
+      if (draft.turn === 0) draft.laps += 1;
+    }
+
+    room.updatedAt = new Date();
+    broadcastRoom(roomId);
+    res.json({ ok: true, room: sanitizeRoom(room) });
+  } catch (err) {
+    console.error('draftChoose error:', err);
+    res.json({ ok: false, code: 'DRAFT_CHOOSE_FAILED', message: err.message });
   }
 });
 
@@ -681,7 +788,6 @@ app.post('/api/bet', (req, res) => {
     if (players[idx].bet != null) return res.json({ ok: false, code: 'ALREADY_BET', message: '你已经下注了' });
 
     players[idx].bet = betAmount;
-
     const roundPlayers = getRoundPlayers(room);
     const nonDealerPlayers = roundPlayers.filter(p => p.openId !== room.dealerOpenId);
     const allBet = nonDealerPlayers.every(p => p.bet != null);
