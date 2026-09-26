@@ -392,7 +392,7 @@
 
   function isPropInteractionAvailable() {
     return state.currentPage === 'room' &&
-      (state.status === 'waiting' || state.status === 'drafting' || state.status === 'betting' || state.status === 'opening');
+      (state.status === 'waiting' || state.status === 'swapping' || state.status === 'betting' || state.status === 'opening');
   }
 
   function getRoomAvatar(playerId) {
@@ -654,7 +654,7 @@
 
     if (!showAuth) {
       html += '<div class="action-panel">';
-      html += '<div class="action-row draft-mode-row"><label class="draft-mode-toggle"><input type="checkbox" id="draft-mode-check"> 传牌轮询玩法</label></div>';
+      html += '<div class="action-row swap-mode-row"><label class="swap-mode-toggle"><input type="checkbox" id="swap-mode-check"> 换牌模式（默认经典模式）</label></div>';
       html += '<div class="action-row btn-primary" onclick="App.createRoom()">创建房间</div>';
       html += '<div class="action-row btn-secondary" onclick="App.toggleJoinInput()">加入房间</div>';
       html += '<div id="join-section" style="display:none">';
@@ -704,13 +704,13 @@
 
   App.createRoom = function () {
     if (!state.userInfo) return;
-    var draftCheck = document.getElementById('draft-mode-check');
-    var draftMode = !!(draftCheck && draftCheck.checked);
+    var swapCheck = document.getElementById('swap-mode-check');
+    var swapMode = !!(swapCheck && swapCheck.checked);
     showLoading('创建中...');
     api('createRoom', {
       nickName: state.userInfo.nickName,
       avatarUrl: '',
-      draftMode: draftMode
+      swapMode: swapMode
     }).then(function (result) {
       hideLoading();
       if (!result.ok) { showToast(result.message || '创建失败'); return; }
@@ -924,16 +924,16 @@
     var canOpen = status === 'opening' && isDealer;
     var selectedCount = Object.values(state.selectedPlayers || {}).filter(Boolean).length;
 
-    // 传牌轮询玩法
-    var draft = room.draft || null;
-    var draftHolderId = draft ? draft.order[draft.turn] : null;
-    var isDraftFinal = !!(draft && draft.turn === 0 && draft.laps > 0);
-    var canDraftChoose = status === 'drafting' && !!draft && draftHolderId === selfOpenId;
-    var draftHolderName = '';
-    if (draft) {
-      var holderPlayer = players.find(function (p) { return p.openId === draftHolderId; });
-      draftHolderName = holderPlayer ? (holderPlayer.nickName || draftHolderId) : '';
-      if (draftHolderId === selfOpenId) draftHolderName = '你';
+    // 换牌模式
+    var swap = room.swap || null;
+    var swapHolderId = swap ? swap.order[swap.turn] : null;
+    var isSwapFinal = !!(swap && swap.turn === 0 && swap.laps > 0);
+    var canSwapChoose = status === 'swapping' && !!swap && swapHolderId === selfOpenId;
+    var swapHolderName = '';
+    if (swap) {
+      var holderPlayer = players.find(function (p) { return p.openId === swapHolderId; });
+      swapHolderName = holderPlayer ? (holderPlayer.nickName || swapHolderId) : '';
+      if (swapHolderId === selfOpenId) swapHolderName = '你';
     }
 
     state.room = room;
@@ -951,12 +951,12 @@
     state.canOpen = canOpen;
     state.selectedCount = selectedCount;
     state.isSelfSpectating = isSelfSpectating;
-    state.draft = draft;
-    state.discardPile = room.discardPile || null;
-    state.draftHolderId = draftHolderId;
-    state.draftHolderName = draftHolderName;
-    state.isDraftFinal = isDraftFinal;
-    state.canDraftChoose = canDraftChoose;
+    state.swap = swap;
+    state.hasDiscard = !!room.hasDiscard;
+    state.swapHolderId = swapHolderId;
+    state.swapHolderName = swapHolderName;
+    state.isSwapFinal = isSwapFinal;
+    state.canSwapChoose = canSwapChoose;
 
     if (status !== 'opened') state.isNavigatingToResult = false;
 
@@ -978,8 +978,8 @@
     if (p.spectating) html += '<span class="player-tag tag-spectating">观战</span>';
     if (p.retainedCard) html += '<span class="player-tag tag-retained">留牌</span>';
     if (p.autoBet) html += '<span class="player-tag tag-auto">托管</span>';
-    if (status === 'drafting' && state.draftHolderId === p.openId) {
-      html += '<span class="player-tag tag-drafting">传牌中</span>';
+    if (status === 'swapping' && state.swapHolderId === p.openId) {
+      html += '<span class="player-tag tag-swapping">换牌中</span>';
     }
 
     if (!p.spectating && !p.offline) {
@@ -1066,10 +1066,9 @@
       } else {
         html += '<div class="card-placeholder"><span class="center-card-label">等待公牌</span></div>';
       }
-      if (state.discardPile) {
-        var discardColor = getCardColorClass(state.discardPile);
+      if (state.hasDiscard) {
         html += '<div class="center-card"><span class="center-card-label">废牌区</span>';
-        html += '<div class="poker-card poker-card-discard"><span class="poker-card-text ' + discardColor + '">' + escHtml(state.discardPile) + '</span></div>';
+        html += '<div class="poker-card poker-card-discard"><span class="poker-card-text">🂠</span></div>';
         html += '</div>';
       }
       html += '</div>';
@@ -1128,31 +1127,31 @@
         html += '<span class="status-text">等待庄家发牌...</span>';
       }
       html += '</div>';
-    } else if (status === 'drafting') {
+    } else if (status === 'swapping') {
       html += '<div class="bottom-bar">';
-      if (state.canDraftChoose) {
-        var incoming = state.draft && state.draft.incoming;
-        var isFinal = state.isDraftFinal;
+      if (state.canSwapChoose) {
+        var incoming = state.swap && state.swap.incoming;
+        var isFinal = state.isSwapFinal;
         var ownCard = self && self.card;
-        function draftCardHtml(card, label) {
+        function swapCardHtml(card, label) {
           if (!card) return '';
           var colorClass = getCardColorClass(card);
-          return '<div class="draft-card-box"><span class="center-card-label">' + label + '</span>' +
+          return '<div class="swap-card-box"><span class="center-card-label">' + label + '</span>' +
             '<div class="poker-card"><span class="poker-card-text ' + colorClass + '">' + escHtml(card) + '</span></div></div>';
         }
-        html += '<div class="draft-title">' + (isFinal ? '最终取舍：选一张保留，另一张进废牌区' : '选一张保留，另一张传给下家') + '</div>';
-        html += '<div class="draft-cards">';
-        html += draftCardHtml(ownCard, '原手牌');
-        html += draftCardHtml(incoming, '上家传牌');
+        html += '<div class="swap-title">' + (isFinal ? '最终取舍：选一张保留，另一张进废牌区' : '选一张保留，另一张传给下家') + '</div>';
+        html += '<div class="swap-cards">';
+        html += swapCardHtml(ownCard, '原手牌');
+        html += swapCardHtml(incoming, '上家换牌');
         html += '</div>';
-        html += '<div class="draft-actions">';
-        html += '<button class="btn btn-primary btn-sm" onclick="App.draftChoose(\'own\')">保留手牌</button>';
-        html += '<button class="btn btn-secondary btn-sm" onclick="App.draftChoose(\'incoming\')">' + (isFinal ? '保留传牌（弃原手牌）' : '保留传牌') + '</button>';
+        html += '<div class="swap-actions">';
+        html += '<button class="btn btn-primary btn-sm" onclick="App.swapChoose(\'own\')">保留手牌</button>';
+        html += '<button class="btn btn-secondary btn-sm" onclick="App.swapChoose(\'incoming\')">' + (isFinal ? '保留传牌（弃原手牌）' : '保留传牌') + '</button>';
         html += '</div>';
       } else if (isSelfSpectating) {
-        html += '<span class="status-text">传牌进行中，观战等待...</span>';
+        html += '<span class="status-text">换牌进行中，观战等待...</span>';
       } else {
-        html += '<span class="status-text">等待 ' + escHtml(state.draftHolderName || '其他玩家') + ' 传牌...</span>';
+        html += '<span class="status-text">等待 ' + escHtml(state.swapHolderName || '其他玩家') + ' 传牌...</span>';
       }
       html += '</div>';
     } else if (status === 'betting') {
@@ -1353,14 +1352,14 @@
     }).catch(function () { hideLoading(); showToast('下注失败'); });
   };
 
-  App.draftChoose = function (keep) {
-    if (!state.canDraftChoose) return;
-    showLoading('传牌中...');
-    api('draftChoose', { roomId: state.roomId, keep: keep }).then(function (result) {
+  App.swapChoose = function (keep) {
+    if (!state.canSwapChoose) return;
+    showLoading('换牌中...');
+    api('swapChoose', { roomId: state.roomId, keep: keep }).then(function (result) {
       hideLoading();
-      if (!result.ok) { showToast(result.message || '传牌失败'); return; }
+      if (!result.ok) { showToast(result.message || '换牌失败'); return; }
       if (result.room) updateRoomView(result.room);
-    }).catch(function () { hideLoading(); showToast('传牌失败'); });
+    }).catch(function () { hideLoading(); showToast('换牌失败'); });
   };
 
   App.togglePlayer = function (openId) {

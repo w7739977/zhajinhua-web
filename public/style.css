@@ -2255,22 +2255,22 @@ input, textarea {
 .test-fail .test-name { color: #fca5a5; }
 
 /* ============================================================
-   传牌轮询玩法（draft pass mode）
+   换牌模式（swap pass mode）
    ============================================================ */
 
-.tag-drafting {
+.tag-swapping {
   background: rgba(168, 85, 247, 0.14);
   color: #d8b4fe;
   border: 1px solid rgba(168, 85, 247, 0.3);
 }
 
-.draft-mode-row {
+.swap-mode-row {
   display: flex;
   justify-content: center;
   padding: 10px 16px;
 }
 
-.draft-mode-toggle {
+.swap-mode-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2280,34 +2280,34 @@ input, textarea {
   user-select: none;
 }
 
-.draft-mode-toggle input[type="checkbox"] {
+.swap-mode-toggle input[type="checkbox"] {
   width: 18px;
   height: 18px;
   accent-color: #a855f7;
 }
 
-.draft-title {
+.swap-title {
   text-align: center;
   font-size: 13px;
   color: #d8b4fe;
   margin-bottom: 8px;
 }
 
-.draft-cards {
+.swap-cards {
   display: flex;
   justify-content: center;
   gap: 16px;
   margin-bottom: 10px;
 }
 
-.draft-card-box {
+.swap-card-box {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
 }
 
-.draft-actions {
+.swap-actions {
   display: flex;
   justify-content: center;
   gap: 10px;
@@ -2319,5 +2319,5 @@ input, textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tag-drafting { animation: none; }
+  .tag-swapping { animation: none; }
 }

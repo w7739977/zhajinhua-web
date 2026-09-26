@@ -1,7 +1,7 @@
 'use strict';
 
 // ============================================================
-// 传牌轮询玩法（draft pass mode）纯逻辑核心
+// 换牌模式（swap pass mode）纯逻辑核心
 // 规则：
 //   庄家起手持有自己的牌 + 1 张传入牌，选择保留一张、传递另一张；
 //   传入牌按座次依次传给下一位玩家，每位玩家结合原手牌与上家传来的牌，
@@ -10,23 +10,23 @@
 // ============================================================
 
 /**
- * 构造传牌顺序：庄家在首位，其余玩家按房间座次跟在后面。
+ * 构造换牌顺序：庄家在首位，其余玩家按房间座次跟在后面。
  * @param {Array<{openId:string, spectating:boolean}>} roundPlayers
  * @param {string} dealerOpenId
  * @returns {string[]} openId 顺序（庄家在前）
  */
-function buildDraftOrder(roundPlayers, dealerOpenId) {
+function buildSwapOrder(roundPlayers, dealerOpenId) {
   const active = roundPlayers.filter(p => !p.spectating);
   return [dealerOpenId, ...active.map(p => p.openId).filter(id => id !== dealerOpenId)];
 }
 
 /**
  * 判断当前持有者是否处于"最终取舍"（轮询已回到庄家）。
- * @param {{order:string[], turn:number, laps:number}} draft
+ * @param {{order:string[], turn:number, laps:number}} swap
  * @returns {boolean}
  */
-function isFinalDraftChoice(draft) {
-  return draft.turn === 0 && draft.laps > 0;
+function isFinalSwapChoice(swap) {
+  return swap.turn === 0 && swap.laps > 0;
 }
 
 /**
@@ -36,7 +36,7 @@ function isFinalDraftChoice(draft) {
  * @param {'own'|'incoming'} keep 保留哪一张
  * @returns {{keptCard:string, passedCard:string}}
  */
-function resolveDraftCards(ownCard, incoming, keep) {
+function resolveSwapCards(ownCard, incoming, keep) {
   if (keep === 'incoming') {
     return { keptCard: incoming, passedCard: ownCard };
   }
@@ -44,7 +44,7 @@ function resolveDraftCards(ownCard, incoming, keep) {
 }
 
 module.exports = {
-  buildDraftOrder,
-  isFinalDraftChoice,
-  resolveDraftCards
+  buildSwapOrder,
+  isFinalSwapChoice,
+  resolveSwapCards
 };
