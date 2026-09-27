@@ -1128,30 +1128,39 @@
       }
       html += '</div>';
     } else if (status === 'swapping') {
-      html += '<div class="bottom-bar">';
+      html += '<div class="bottom-bar bottom-bar-swap">';
       if (state.canSwapChoose) {
         var incoming = state.swap && state.swap.incoming;
         var isFinal = state.isSwapFinal;
         var ownCard = self && self.card;
-        function swapCardHtml(card, label) {
-          if (!card) return '';
+        function swapCardHtml(card, label, keep) {
           var colorClass = getCardColorClass(card);
-          return '<div class="swap-card-box"><span class="center-card-label">' + label + '</span>' +
-            '<div class="poker-card"><span class="poker-card-text ' + colorClass + '">' + escHtml(card) + '</span></div></div>';
+          var face = card
+            ? '<span class="poker-card-text ' + colorClass + '">' + escHtml(card) + '</span>'
+            : '<span class="poker-card-text swap-card-face-down">🂠</span>';
+          var sub = isFinal
+            ? (keep === 'own' ? '留手牌，弃换牌' : '留换牌，弃手牌')
+            : (keep === 'own' ? '留这张，换牌传下家' : '留这张，手牌进废牌区');
+          return '<button type="button" class="swap-card-option" onclick="App.swapChoose(\'' + keep + '\')">' +
+            '<span class="swap-card-label">' + label + '</span>' +
+            '<span class="poker-card poker-card-lg">' + face + '</span>' +
+            '<span class="swap-card-sub">' + sub + '</span>' +
+            '</button>';
         }
-        html += '<div class="swap-title">' + (isFinal ? '最终取舍：选一张保留，另一张进废牌区' : '选一张保留，另一张传给下家') + '</div>';
-        html += '<div class="swap-cards">';
-        html += swapCardHtml(ownCard, '原手牌');
-        html += swapCardHtml(incoming, '上家换牌');
+        html += '<div class="swap-panel">';
+        html += '<div class="swap-panel-head">';
+        html += '<span class="swap-badge">' + (isFinal ? '最终取舍' : '轮到你换牌') + '</span>';
+        html += '<span class="swap-hint">' + (isFinal ? '选一张保留，另一张进废牌区' : '选一张保留，另一张传给下家') + '</span>';
         html += '</div>';
-        html += '<div class="swap-actions">';
-        html += '<button class="btn btn-primary btn-sm" onclick="App.swapChoose(\'own\')">保留手牌</button>';
-        html += '<button class="btn btn-secondary btn-sm" onclick="App.swapChoose(\'incoming\')">' + (isFinal ? '保留传牌（弃原手牌）' : '保留传牌') + '</button>';
+        html += '<div class="swap-cards">';
+        html += swapCardHtml(ownCard, '原手牌', 'own');
+        html += swapCardHtml(incoming, '上家换牌', 'incoming');
+        html += '</div>';
         html += '</div>';
       } else if (isSelfSpectating) {
-        html += '<span class="status-text">换牌进行中，观战等待...</span>';
+        html += '<div class="swap-wait"><span class="swap-wait-dot"></span><span class="swap-wait-text">换牌进行中，观战等待…</span></div>';
       } else {
-        html += '<span class="status-text">等待 ' + escHtml(state.swapHolderName || '其他玩家') + ' 传牌...</span>';
+        html += '<div class="swap-wait"><span class="swap-wait-dot"></span><span class="swap-wait-text">等待 <b>' + escHtml(state.swapHolderName || '其他玩家') + '</b> 选牌</span></div>';
       }
       html += '</div>';
     } else if (status === 'betting') {
