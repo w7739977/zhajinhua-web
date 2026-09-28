@@ -1140,7 +1140,7 @@
             : '<span class="poker-card-text swap-card-face-down">🂠</span>';
           var sub = isFinal
             ? (keep === 'own' ? '留手牌，弃换牌' : '留换牌，弃手牌')
-            : (keep === 'own' ? '留这张，换牌传下家' : '留这张，手牌进废牌区');
+            : '留这张，另一张传下家';
           return '<button type="button" class="swap-card-option" onclick="App.swapChoose(\'' + keep + '\')">' +
             '<span class="swap-card-label">' + label + '</span>' +
             '<span class="poker-card poker-card-lg">' + face + '</span>' +
