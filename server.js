@@ -18,6 +18,9 @@ const memberBannerEvents = createMemberBannerEvents({
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/vendor/vap.min.js', (req, res) => {
+  res.sendFile(require.resolve('video-animation-player/dist/vap.min.js'));
+});
 
 // ============================================================
 // Game Engine (ported from cloudfunctions/open/index.js)

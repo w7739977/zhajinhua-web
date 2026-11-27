@@ -112,6 +112,7 @@
   // Member Action Banner
   // ============================================================
 
+  var MEMBER_ARRIVAL_ASSET = '/assets/member/arrival-previews/crest';
   var MEMBER_BANNER_PRIORITIES = {
     banker: 40,
     open_card: 30,
@@ -123,10 +124,14 @@
     maxSeen: 100
   });
   var memberBannerActiveNode = null;
+  var stopBannerArrival = null;
+  var stopPreviewArrival = null;
+  var memberArrivalConfigs = new Map();
   var memberBannerActiveElement = null;
   var memberBannerCompletionTimer = null;
   var memberBannerAnimationHandler = null;
   var memberBannerDrainScheduled = false;
+  var pendingMemberSeatEffects = new Map();
 
   function isMemberBannerPayloadValid(event) {
     if (!event || !event.eventId || !event.roomId || !String(event.nickname || '').trim()) return false;
@@ -176,6 +181,17 @@
     scheduleMemberBannerDrain();
   }
 
+  function memberActionEffectMarkup(type, amount) {
+    var symbols = type === 'bet' ? ['✦', '✦', '✦'].slice(0, amount) : ['♠', '♦', '♣'];
+    var pieces = symbols.map(function (symbol, index) {
+      var shift = (index - (symbols.length - 1) / 2) * 26;
+      return '<span class="member-action-piece" style="--shift:' + shift +
+        'px;--delay:' + (index * 95) + 'ms">' + symbol + '</span>';
+    }).join('');
+    return '<div class="member-action-effect member-action-effect--' + type +
+      '" aria-hidden="true"><span class="member-action-ring"></span>' + pieces + '</div>';
+  }
+
   function playMemberBanner(event) {
     if (!isMemberBannerContextAllowed(event.roomId)) {
       memberBannerQueue.finish(event.eventId);
@@ -219,10 +235,18 @@
     banner.appendChild(particles);
     banner.appendChild(shine);
     layer.appendChild(banner);
+    if (event.type === 'bet' || event.type === 'open_card') {
+      layer.classList.add('member-action-playing');
+      layer.insertAdjacentHTML('beforeend', memberActionEffectMarkup(event.type, event.amount));
+    }
     document.body.appendChild(layer);
 
     memberBannerActiveNode = layer;
     memberBannerActiveElement = banner;
+    if (event.type === 'join' && state.currentPage === 'room') {
+      if (stopBannerArrival) stopBannerArrival();
+      stopBannerArrival = playMemberArrival(document.body, event.nickname, layer);
+    }
     var completed = false;
     function finish() {
       if (completed) return;
@@ -250,7 +274,13 @@
       if (!isMemberBannerPayloadValid(event)) return false;
       if (!isMemberBannerContextAllowed(event.roomId)) return false;
       var accepted = memberBannerQueue.enqueue(event);
-      if (accepted) scheduleMemberBannerDrain();
+      if (accepted) {
+        if (event.playerId && (event.type === 'join' || event.type === 'banker')) {
+          pendingMemberSeatEffects.set(event.type === 'banker' ? 'banker' : 'join:' + event.playerId, event);
+          playPendingMemberSeatEffects();
+        }
+        scheduleMemberBannerDrain();
+      }
       return accepted;
     },
     enqueueMany: function (events) {
@@ -260,8 +290,11 @@
       });
     },
     clear: function () {
+      if (stopBannerArrival) stopBannerArrival();
+      stopBannerArrival = null;
       removeActiveMemberBanner();
       memberBannerQueue.clear();
+      pendingMemberSeatEffects.clear();
       memberBannerDrainScheduled = false;
     },
     isContextAllowed: isMemberBannerContextAllowed,
@@ -390,6 +423,142 @@
     currentSocketRoom = null;
   }
 
+  function memberArrivalAvatar(nickname) {
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 66;
+    var context = canvas.getContext('2d');
+    context.fillStyle = hashColor(nickname);
+    context.beginPath();
+    context.arc(33, 33, 33, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#fff';
+    context.font = 'bold 30px system-ui';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(Array.from(nickname)[0] || '?', 33, 35);
+    return canvas.toDataURL();
+  }
+
+  function loadMemberArrivalConfig(assetPath) {
+    if (!memberArrivalConfigs.has(assetPath)) {
+      var request = fetch(assetPath + '.json').then(function (response) {
+        if (!response.ok) throw new Error('Member arrival configuration failed to load');
+        return response.json();
+      }).catch(function (error) {
+        memberArrivalConfigs.delete(assetPath);
+        throw error;
+      });
+      memberArrivalConfigs.set(assetPath, request);
+    }
+    return memberArrivalConfigs.get(assetPath);
+  }
+
+  function playMemberArrival(container, nickname, bannerLayer, assetPath) {
+    assetPath = assetPath || MEMBER_ARRIVAL_ASSET;
+    if (!window.MemberVapClip.canPlay() || container.closest('[data-reduced-motion="true"]')) return null;
+    var stage = document.createElement('div');
+    stage.className = 'member-arrival' + (bannerLayer ? ' member-arrival--live' : '') +
+      (assetPath === MEMBER_ARRIVAL_ASSET ? ' member-arrival--crest' : '');
+    stage.setAttribute('aria-hidden', 'true');
+    if (bannerLayer) {
+      stage.innerHTML = '<div class="member-arrival-caption">' +
+        renderAvatar(nickname, 22, '') + '<span>' + escHtml(nickname) + '</span></div>';
+    }
+    container.appendChild(stage);
+    var cancel;
+    var cancelled = false;
+
+    function fallback() {
+      stage.remove();
+      if (bannerLayer) bannerLayer.classList.remove('has-member-arrival');
+    }
+
+    loadMemberArrivalConfig(assetPath).then(function (config) {
+      if (cancelled || !stage.isConnected) return;
+      var sources = (config.src || []).map(function (source) { return Object.assign({}, source); });
+      var info = config.info;
+      if (!sources.length && 60 % info.fps !== 0) {
+        // VAP's requestAnimationFrame fallback requires a divisor of 60.
+        info = Object.assign({}, info, { fps: 30, f: info.f * 30 / info.fps });
+      }
+      var options = {
+        accurate: !sources.length,
+        config: Object.assign({}, config, { info: info, src: sources })
+      };
+      if (sources.length) {
+        var avatar = memberArrivalAvatar(nickname);
+        options.sTxt1 = options.textUser = nickname;
+        options.sImg1 = options.imgUser = avatar;
+        if (sources.some(function (source) { return source.srcTag === '[imgAnchor]'; })) {
+          options.textAnchor = '房主阿杰';
+          options.imgAnchor = memberArrivalAvatar(options.textAnchor);
+        }
+      }
+      cancel = window.MemberVapClip.play(stage, assetPath + '.mp4', function () {
+        if (bannerLayer) bannerLayer.classList.add('has-member-arrival');
+        stage.classList.add('is-arrival-playing');
+      }, function () {
+        stage.remove();
+      }, fallback, options);
+      if (!cancel) fallback();
+    }).catch(fallback);
+
+    return function () {
+      cancelled = true;
+      if (cancel) cancel();
+      fallback();
+    };
+  }
+
+  function memberSeatEffectMarkup(type) {
+    if (type === 'banker') {
+      return '<span class="member-seat-effect member-seat-effect--banker" aria-hidden="true">' +
+        '<span class="member-seat-halo"></span><span class="member-seat-medal">♛</span></span>';
+    }
+    return '<span class="member-seat-effect member-seat-effect--join" aria-hidden="true">' +
+      '<span class="member-seat-halo"></span><span class="member-seat-travel">' +
+      '<span class="member-seat-comet"></span></span></span>';
+  }
+
+  function playMemberSeatEffect(avatar, type, table, preview) {
+    var previous = avatar.querySelector('.member-seat-effect--' + type);
+    if (previous) previous.remove();
+    avatar.insertAdjacentHTML('beforeend', memberSeatEffectMarkup(type));
+    var effect = avatar.lastElementChild;
+
+    if (type === 'join') {
+      var seat = avatar.getBoundingClientRect();
+      var bounds = table.getBoundingClientRect();
+      var x = seat.left + seat.width / 2;
+      var y = seat.top + seat.height / 2;
+      var leftSide = x < bounds.left + bounds.width / 2;
+      var fromX = Math.round((leftSide ? bounds.right - 10 : bounds.left + 10) - x);
+      var fromY = Math.round(Math.min(bounds.bottom - 16, Math.max(bounds.top + 24, y + 70)) - y);
+      var arcX = Math.round(fromX * .7);
+      var arcY = Math.round(Math.min(bounds.bottom - 13 - y, fromY + 35));
+      effect.style.setProperty('--member-seat-path',
+        'path("M ' + fromX + ' ' + fromY + ' C ' + arcX + ' ' + arcY + ', ' +
+        Math.round(fromX * .14) + ' ' + arcY + ', 0 0")');
+    }
+
+    if (!preview) {
+      window.setTimeout(function () { effect.remove(); }, 1400);
+    }
+  }
+
+  function playPendingMemberSeatEffects() {
+    if (state.currentPage !== 'room' || state.isNavigatingToResult || !pendingMemberSeatEffects.size) return;
+    var room = $('.room-page');
+    if (!room) return;
+    var table = room.querySelector('.table-stage') || room;
+    pendingMemberSeatEffects.forEach(function (event, key) {
+      var avatar = getRoomAvatar(event.playerId);
+      if (!avatar || (event.type === 'banker' && state.dealerOpenId !== event.playerId)) return;
+      pendingMemberSeatEffects.delete(key);
+      playMemberSeatEffect(avatar, event.type, table, false);
+    });
+  }
+
   function isPropInteractionAvailable() {
     return state.currentPage === 'room' &&
       (state.status === 'waiting' || state.status === 'betting' || state.status === 'opening');
@@ -405,12 +574,15 @@
 
   function getAvatarCenter(playerId) {
     var avatar = getRoomAvatar(playerId);
-    if (!avatar) return null;
-    var rect = avatar.getBoundingClientRect();
+    return avatar ? getElementCenter(avatar) : null;
+  }
+
+  function getElementCenter(element) {
+    var rect = element.getBoundingClientRect();
     return {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
-      element: avatar
+      element: element
     };
   }
 
@@ -490,79 +662,129 @@
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
-  async function playPropImpact(propType, targetPlayerId, reducedMotion) {
+  function createPropBurst(propType, target) {
+    var burst = document.createElement('div');
+    burst.className = 'prop-effect prop-burst prop-burst--' + propType;
+    burst.setAttribute('aria-hidden', 'true');
+    burst.style.left = target.x + 'px';
+    burst.style.top = target.y + 'px';
+    var egg = propType === 'egg';
+    var count = egg ? 16 : 20;
+    var ring = document.createElement('i');
+    ring.className = 'prop-burst-ring';
+    burst.appendChild(ring);
+    for (var index = 0; index < count; index++) {
+      var spark = document.createElement('span');
+      var angle = index * 2 * Math.PI / count;
+      var reach = (egg ? 53 : 58) + index % 4 * 13;
+      var x = Math.round(Math.cos(angle) * reach);
+      var y = Math.round(Math.sin(angle) * reach);
+      var fall = (egg ? 10 : 22) + index % 3 * 5;
+      spark.style.setProperty('--flight-x', x + 'px');
+      spark.style.setProperty('--flight-y', y + 'px');
+      spark.style.setProperty('--fall-y', (y + fall) + 'px');
+      spark.style.setProperty('--angle', angle + 'rad');
+      spark.style.setProperty('--size', (5 + index % 4 * 3) + 'px');
+      spark.style.setProperty('--delay', (index % 3 * 24) + 'ms');
+      burst.appendChild(spark);
+    }
+    document.body.appendChild(burst);
+    trackPropNode(burst);
+    var animation = runPropAnimation(burst, [{ opacity: 1 }, { opacity: 1, offset: .62 }, { opacity: 0 }], {
+      duration: egg ? 800 : 900
+    });
+    function remove() { removePropNode(burst); }
+    animation.finished.then(remove, remove);
+  }
+
+  async function playPropImpact(propType, resolveTarget, reducedMotion) {
     var assets = PROP_ASSETS[propType];
-    var target = getAvatarCenter(targetPlayerId);
-    if (!assets || !target || state.currentPage !== 'room' || state.status === 'opened') return;
+    var target = resolveTarget();
+    if (!target) return;
 
-    var impact = createPropImage(assets.impact, 'prop-effect prop-impact', 82, target);
-    var impactAnimation = runPropAnimation(impact, [
-      { transform: 'scale(0.35) rotate(-12deg)', opacity: 0 },
-      { transform: 'scale(1.18) rotate(5deg)', opacity: 1, offset: 0.7 },
-      { transform: 'scale(1)', opacity: 0.92 }
-    ], { duration: reducedMotion ? 170 : 220, easing: 'cubic-bezier(.2,.85,.35,1)', fill: 'forwards' });
+    if (!reducedMotion) createPropBurst(propType, target);
+    var egg = propType === 'egg';
+    var impact = createPropImage(assets.impact, 'prop-effect prop-impact', reducedMotion ? 82 : (egg ? 128 : 144), target);
+    var impactKeyframes = reducedMotion ? [{ opacity: 0.85 }, { opacity: 0.85 }] : [
+      { transform: 'scale(.38) rotate(-14deg)', opacity: 0 },
+      { transform: 'scale(1.16) rotate(6deg)', opacity: 1, offset: 0.47 },
+      { transform: 'scale(1)', opacity: 0.9 }
+    ];
+    var impactAnimation = runPropAnimation(impact, impactKeyframes, {
+      duration: reducedMotion ? 150 : 240, easing: 'cubic-bezier(.2,.85,.35,1)', fill: 'forwards'
+    });
 
-    if (!reducedMotion && target.element && target.element.animate) {
+    if (!reducedMotion && target.element.animate) {
+      var recoil = egg ? -9 : 11;
       trackPropAnimation(target.element.animate([
         { transform: 'translateX(0) scale(1)' },
-        { transform: 'translateX(-4px) scale(.9)' },
-        { transform: 'translateX(4px) scale(.96)' },
-        { transform: 'translateX(-2px) scale(1)' },
+        { transform: 'translateX(' + recoil + 'px) scale(.9)' },
+        { transform: 'translateX(' + -recoil / 2 + 'px) scale(.97)' },
         { transform: 'translateX(0) scale(1)' }
-      ], { duration: 180, easing: 'ease-out' }));
+      ], { duration: 265, easing: 'ease-out' }));
     }
 
     try { await impactAnimation.finished; } catch (e) { removePropNode(impact); return; }
     removePropNode(impact);
 
-    target = getAvatarCenter(targetPlayerId);
-    if (!target || state.currentPage !== 'room' || state.status === 'opened') return;
-    var splat = createPropImage(assets.splat, 'prop-effect prop-splat', 86, target);
-    var splatAnimation = runPropAnimation(splat, [
-      { transform: 'scale(.68)', opacity: 0 },
-      { transform: 'scale(1)', opacity: 0.96, offset: 0.25 },
-      { transform: 'scale(1.05)', opacity: 0 }
-    ], { duration: reducedMotion ? 260 : 440, easing: 'ease-out', fill: 'forwards' });
+    target = resolveTarget();
+    if (!target) return;
+    var splat = createPropImage(assets.splat, 'prop-effect prop-splat', reducedMotion ? 88 : (egg ? 116 : 138), target);
+    var splatKeyframes = reducedMotion ? [{ opacity: .9 }, { opacity: 0 }] : [
+      { transform: 'scale(.76)', opacity: 0 },
+      { transform: 'scale(1)', opacity: .97, offset: .2 },
+      { transform: 'translateY(4px) scale(1.05)', opacity: .89, offset: .48 },
+      { transform: 'translateY(' + (egg ? 7 : 21) + 'px) scale(1.09)', opacity: 0 }
+    ];
+    var splatAnimation = runPropAnimation(splat, splatKeyframes, {
+      duration: reducedMotion ? 260 : (egg ? 570 : 690), easing: 'ease-out', fill: 'forwards'
+    });
     try { await splatAnimation.finished; } catch (e) { /* cancelled */ }
     removePropNode(splat);
   }
 
-  async function playPropThrown(data) {
-    if (!data || !PROP_ASSETS[data.propType]) return;
-    if (!isPropInteractionAvailable() || data.roomId !== state.roomId) return;
-    if (!data.senderPlayerId || !data.targetPlayerId || data.senderPlayerId === data.targetPlayerId) return;
-
-    var start = getAvatarCenter(data.senderPlayerId);
-    var end = getAvatarCenter(data.targetPlayerId);
+  async function playPropFlight(propType, start, resolveTarget, reducedMotion) {
+    var end = resolveTarget();
     if (!start || !end) return;
-
-    var reducedMotion = prefersReducedMotion();
-    if (reducedMotion) {
-      playPropImpact(data.propType, data.targetPlayerId, true);
+    if (reducedMotion || typeof start.element.animate !== 'function') {
+      playPropImpact(propType, resolveTarget, true);
       return;
     }
 
-    var projectileSize = 46;
-    var projectile = createPropImage(PROP_ASSETS[data.propType].projectile, 'prop-effect prop-projectile', projectileSize, start);
-    if (typeof projectile.animate !== 'function') {
-      removePropNode(projectile);
-      playPropImpact(data.propType, data.targetPlayerId, true);
-      return;
-    }
+    var projectile = createPropImage(PROP_ASSETS[propType].projectile,
+      'prop-effect prop-projectile prop-projectile--' + propType, 44, start);
     var dx = end.x - start.x;
     var dy = end.y - start.y;
-    var distance = Math.sqrt(dx * dx + dy * dy);
-    var arc = Math.max(68, Math.min(130, distance * 0.28));
-    var projectileAnimation = runPropAnimation(projectile, [
-      { transform: 'translate3d(0,0,0) scale(.72) rotate(-18deg)', opacity: 0.85 },
-      { transform: 'translate3d(0,0,0) scale(1.08) rotate(8deg)', opacity: 1, offset: 0.12 },
-      { transform: 'translate3d(' + (dx * 0.52) + 'px,' + (dy * 0.5 - arc) + 'px,0) scale(1) rotate(168deg)', opacity: 1, offset: 0.55 },
-      { transform: 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(.9) rotate(340deg)', opacity: 1 }
-    ], { duration: 600, easing: 'cubic-bezier(.2,.72,.32,1)', fill: 'forwards' });
+    var arc = Math.min(Math.max(18, Math.min(start.y, end.y) - 25), Math.max(35, Math.min(120, Math.hypot(dx, dy) * .29)));
+    var spin = (dx < 0 ? -1 : 1) * (propType === 'egg' ? 240 : 385);
+    var flight = [0, .16, .33, .5, .67, .84, 1].map(function (progress) {
+      var x = dx * progress;
+      var y = dy * progress - 4 * arc * progress * (1 - progress);
+      var scale = .83 + .19 * Math.sin(Math.PI * progress);
+      return {
+        offset: progress,
+        transform: 'translate3d(' + x + 'px,' + y + 'px,0) rotate(' + spin * progress + 'deg) scale(' + scale + ')',
+        opacity: progress === 0 ? .75 : 1
+      };
+    });
+    var projectileAnimation = runPropAnimation(projectile, flight, {
+      duration: propType === 'egg' ? 560 : 485, easing: 'cubic-bezier(.23,.63,.69,1)', fill: 'forwards'
+    });
 
     try { await projectileAnimation.finished; } catch (e) { removePropNode(projectile); return; }
     removePropNode(projectile);
-    playPropImpact(data.propType, data.targetPlayerId, false);
+    playPropImpact(propType, resolveTarget, false);
+  }
+
+  function playPropThrown(data) {
+    if (!data || !Object.prototype.hasOwnProperty.call(PROP_ASSETS, data.propType)) return;
+    if (!isPropInteractionAvailable() || data.roomId !== state.roomId) return;
+    if (!data.senderPlayerId || !data.targetPlayerId || data.senderPlayerId === data.targetPlayerId) return;
+
+    playPropFlight(data.propType, getAvatarCenter(data.senderPlayerId), function () {
+      if (!isPropInteractionAvailable() || data.roomId !== state.roomId) return null;
+      return getAvatarCenter(data.targetPlayerId);
+    }, prefersReducedMotion());
   }
 
   // ============================================================
@@ -593,6 +815,9 @@
   }
 
   function handleRoute() {
+    if (stopPreviewArrival) stopPreviewArrival();
+    stopPreviewArrival = null;
+    window.MemberLeopardEffect.clear();
     var route = parseRoute();
     var prevPage = state.currentPage;
     var prevRoomId = state.roomId;
@@ -607,7 +832,10 @@
       state.pendingMemberBanners = null;
     }
 
+    if (prevPage === 'member-highlight-preview') clearPropAnimations();
     if (prevPage === 'room' && (route.page !== 'room' || route.roomId !== prevRoomId)) {
+      if (stopBannerArrival) stopBannerArrival();
+      stopBannerArrival = null;
       closePropMenu();
       clearPropAnimations();
     }
@@ -1079,6 +1307,7 @@
 
     html += '</div>';
     $app().innerHTML = html;
+    playPendingMemberSeatEffects();
   }
 
   function renderBottomBar(status, isDealer, self, isSelfSpectating) {
@@ -1392,16 +1621,43 @@
     renderResult();
   }
 
-  function renderResultCards(cards, memberHighlightVariant) {
+  function straightFlushReveal(cards) {
+    var ranks = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+    var values = cards.map(function (card) {
+      return ranks.indexOf(String(card.text || '').slice(1));
+    });
+    var aceLow = values.includes(0) && values.includes(1);
+    var order = values.map(function (value, index) {
+      return { value: aceLow && value === 12 ? -1 : value, index: index };
+    }).sort(function (a, b) { return a.value - b.value; });
+    return {
+      suit: String(cards[order[0].index].text || '').charAt(0),
+      delays: cards.map(function (card, index) {
+        return order.findIndex(function (item) { return item.index === index; }) * 180;
+      })
+    };
+  }
+
+  function renderResultCards(cards, memberHighlightVariant, enhancedEffect) {
+    var reveal = enhancedEffect && memberHighlightVariant === 'straight-flush' ? straightFlushReveal(cards) : null;
     var html = '';
     if (memberHighlightVariant) {
-      html += '<div class="result-hand-highlight result-hand-highlight--' + escHtml(memberHighlightVariant) + '">';
-      html += '<span class="result-hand-highlight-particles" aria-hidden="true">✦</span>';
+      html += '<div class="result-hand-highlight result-hand-highlight--' + escHtml(memberHighlightVariant) +
+        (reveal ? ' result-hand-highlight--suit-reveal' : '') + '">';
+      if (reveal) {
+        html += '<span class="member-suit-mark" aria-hidden="true">' + escHtml(reveal.suit) + '</span>';
+      } else {
+        html += '<span class="result-hand-highlight-particles" aria-hidden="true">✦</span>';
+      }
+      if (enhancedEffect && memberHighlightVariant === 'three-of-a-kind') {
+        html += '<div class="result-leopard-effect" aria-hidden="true" hidden></div>';
+      }
     }
 
     html += '<div class="cards-row">';
-    cards.forEach(function (c) {
-      html += '<div class="card-with-label"><span class="card-label-mini">' + escHtml(c.label) + '</span>';
+    cards.forEach(function (c, index) {
+      var delay = reveal ? ' style="--member-suit-delay:' + reveal.delays[index] + 'ms"' : '';
+      html += '<div class="card-with-label"' + delay + '><span class="card-label-mini">' + escHtml(c.label) + '</span>';
       html += '<div class="poker-card"><span class="poker-card-text ' + c.colorClass + '">' + escHtml(c.text) + '</span></div></div>';
     });
     html += '</div>';
@@ -1515,7 +1771,7 @@
     html += '<div class="player-info"><span class="player-name">' + escHtml(dealer.nickName) + '</span>';
     html += '<span class="hand-type-tag">' + escHtml(dealer.handTypeName) + '</span></div></div>';
 
-    html += renderResultCards(dealer.cards, dealer.memberHighlightVariant);
+    html += renderResultCards(dealer.cards, dealer.memberHighlightVariant, true);
 
     html += '<div class="score-change-row">';
     if (dealer.drinks > 0) html += '<span class="drinks-tag">🍺 喝 ' + dealer.drinks + ' 杯</span>';
@@ -1538,7 +1794,7 @@
       html += '<div class="player-info"><span class="player-name">' + escHtml(pr.nickName) + '</span>';
       html += '<span class="hand-type-tag">' + escHtml(pr.handTypeName) + '</span></div></div>';
 
-      html += renderResultCards(pr.cards, pr.memberHighlightVariant);
+      html += renderResultCards(pr.cards, pr.memberHighlightVariant, true);
 
       html += '<div class="settle-row">';
       html += '<span class="bet-info">注码：' + pr.bet + '</span>';
@@ -1557,7 +1813,9 @@
     }
 
     html += '</div>';
+    window.MemberLeopardEffect.clear();
     $app().innerHTML = html;
+    window.MemberLeopardEffect.mount($app());
   }
 
   App.nextRound = function () {
@@ -1602,6 +1860,103 @@
     renderMemberHighlightPreview(false);
   }
 
+  function renderMemberSeatPreview(type, title, description, icon, nickname) {
+    return '<section class="member-highlight-preview-card member-seat-preview" data-preview-effect="' + type + '">' +
+      '<div class="member-highlight-preview-card-heading"><span class="member-highlight-preview-icon">' + icon +
+      '</span><div><h2>' + title + '</h2><span>' + description + '</span></div></div>' +
+      '<div class="member-seat-preview-table"><div class="member-seat-preview-seat">' +
+      '<div class="avatar-wrap">' + renderAvatar(nickname, 44, type === 'banker' ? 'avatar-dealer' : 'avatar-dealt') + '</div>' +
+      '<span class="nickname">' + nickname + '</span></div></div>' +
+      memberPreviewReplayButton(type, title) + '</section>';
+  }
+
+  function renderMemberArrivalPreviews() {
+    var comparisonPath = '/assets/member/arrival-previews/';
+    var demos = [
+      { id: 'wings', title: '白金羽翼', detail: '1 秒 · 双翼展开', asset: comparisonPath + 'wings' },
+      { id: 'crest', title: '蓝紫徽章', detail: '3.2 秒 · 神豪降临', asset: comparisonPath + 'crest' },
+      { id: 'car', title: '粉色跑车', detail: '10 秒 · 星空与爱心', asset: comparisonPath + 'car' },
+      { id: 'arrival', title: '黄金铠甲', detail: '12 秒 · 黄金王座',
+        asset: '/assets/member/arrival.vap', poster: '/assets/member/arrival-poster.webp' }
+    ];
+    return '<h2 class="member-preview-comparison-title">会员入房素材对比</h2>' +
+      '<div class="member-arrival-gallery">' + demos.map(function (demo) {
+        return '<section class="member-highlight-preview-card member-arrival-preview" data-preview-effect="' + demo.id +
+          '" data-preview-asset="' + demo.asset + '">' +
+          '<div class="member-highlight-preview-card-heading"><div><h3>' + demo.title +
+          '</h3><span>' + demo.detail + (demo.asset === MEMBER_ARRIVAL_ASSET ? ' · 房间在用' : '') + '</span></div></div>' +
+          '<div class="member-arrival-preview-stage"><img class="member-arrival-poster" src="' +
+          (demo.poster || demo.asset + '.webp') + '" alt=""></div>' +
+          memberPreviewReplayButton(demo.id, demo.title) + '</section>';
+      }).join('') + '</div>';
+  }
+
+  function renderTableEffectPreviews() {
+    var demos = [
+      { type: 'bet', title: '会员下注', note: '筹码按注码数量落桌' },
+      { type: 'open_card', title: '主动开牌', note: '金边牌背依次翻起' },
+      { type: 'egg', title: '鸡蛋命中', note: '爆壳、双层金波与蛋黄飞溅' },
+      { type: 'tomato', title: '西红柿命中', note: '红色爆浆、飞滴与下坠残迹' }
+    ];
+    return '<h2 class="member-preview-comparison-title">下注、开牌与道具</h2>' +
+      '<div class="member-arrival-gallery table-effect-gallery">' + demos.map(function (demo) {
+        var prop = PROP_ASSETS[demo.type];
+        var stage = prop
+          ? '<span class="table-effect-source"><img src="' + prop.projectile +
+            '" alt=""></span><span class="table-effect-target">' + renderAvatar('玩家', 34, '') + '</span>'
+          : memberActionEffectMarkup(demo.type, 3);
+        return '<section class="member-highlight-preview-card member-arrival-preview" data-preview-effect="' + demo.type +
+          '" data-table-effect><div class="member-highlight-preview-card-heading"><div><h3>' + demo.title +
+          '</h3><span>' + demo.note + '</span></div></div>' +
+          '<div class="table-effect-preview-stage">' + stage + '</div>' +
+          memberPreviewReplayButton(demo.type, demo.title) + '</section>';
+      }).join('') + '</div>';
+  }
+
+  function memberPreviewReplayButton(effect, title) {
+    return '<button type="button" class="member-preview-replay" aria-label="重播' + title +
+      '" onclick="App.replayMemberEffect(\'' + effect + '\')">重播</button>';
+  }
+
+  function playMemberPreviewEffect(section) {
+    var type = section.dataset.previewEffect;
+    if (section.hasAttribute('data-table-effect')) {
+      var stage = section.querySelector('.table-effect-preview-stage');
+      if (PROP_ASSETS[type]) {
+        clearPropAnimations();
+        var target = stage.querySelector('.table-effect-target');
+        playPropFlight(type, getElementCenter(stage.querySelector('.table-effect-source')), function () {
+          return target.isConnected ? getElementCenter(target) : null;
+        }, prefersReducedMotion() || !!section.closest('[data-reduced-motion="true"]'));
+      } else {
+        stage.innerHTML = memberActionEffectMarkup(type, 3);
+        stage.classList.add('member-action-playing');
+      }
+    } else if (section.dataset.previewAsset) {
+      if (stopPreviewArrival) stopPreviewArrival();
+      var stage = section.querySelector('.member-arrival-preview-stage');
+      stopPreviewArrival = playMemberArrival(stage, '会员小林', null, section.dataset.previewAsset);
+    } else if (type === 'suit' || type === 'legacy' || type === 'leopard') {
+      var highlight = section.querySelector('.result-hand-highlight');
+      if (type === 'leopard') window.MemberLeopardEffect.clear();
+      highlight.replaceWith(highlight.cloneNode(true));
+      if (type === 'leopard') {
+        var replacement = section.querySelector('.result-hand-highlight');
+        replacement.classList.remove('is-leopard-playing', 'is-leopard-finished', 'has-leopard-effect');
+        replacement.querySelector('.result-leopard-effect').hidden = true;
+        window.MemberLeopardEffect.mount($app());
+      }
+    } else {
+      playMemberSeatEffect(section.querySelector('.avatar-wrap'), type, section.querySelector('.member-seat-preview-table'), true);
+    }
+  }
+
+  App.replayMemberEffect = function (type) {
+    var section = Array.from(document.querySelectorAll('.member-highlight-preview [data-preview-effect]'))
+      .find(function (item) { return item.dataset.previewEffect === type; });
+    if (section) playMemberPreviewEffect(section);
+  };
+
   function renderMemberHighlightPreview(reducedMotion) {
     var straightFlushVariant = window.ResultMemberHighlight.getResultMemberHighlightVariant('vip', 4);
     var threeOfAKindVariant = window.ResultMemberHighlight.getResultMemberHighlightVariant('vip', 5);
@@ -1614,30 +1969,43 @@
     html += '>';
     html += '<div class="member-highlight-preview-shell">';
     html += '<div class="member-highlight-preview-header">';
-    html += '<span class="member-highlight-preview-kicker">VIP RESULT EFFECTS</span>';
-    html += '<h1>会员强牌效果预览</h1>';
-    html += '<p>无需开房，直接查看同花顺与豹子在结果页中的环绕高亮和爆炸粒子。</p>';
+    html += '<h1>会员特效预览</h1>';
     html += '</div>';
 
-    html += '<div class="member-highlight-preview-showcase">';
-    html += '<section class="member-highlight-preview-card" data-member-highlight="' + escHtml(straightFlushVariant) + '">';
-    html += '<div class="member-highlight-preview-card-heading"><span class="member-highlight-preview-icon">♛</span>';
-    html += '<div><h2>同花顺</h2><span>香槟白金高亮</span></div></div>';
-    html += renderResultCards(straightFlushCards, straightFlushVariant);
-    html += '</section>';
+    html += renderTableEffectPreviews();
+    html += renderMemberArrivalPreviews();
 
-    html += '<section class="member-highlight-preview-card" data-member-highlight="' + escHtml(threeOfAKindVariant) + '">';
+    html += '<div class="member-highlight-preview-showcase member-highlight-preview-new">';
+    html += '<section class="member-highlight-preview-card" data-preview-effect="suit" data-member-highlight="' + escHtml(straightFlushVariant) + '">';
+    html += '<div class="member-highlight-preview-card-heading"><span class="member-highlight-preview-icon">♥</span>';
+    html += '<div><h2>同花顺 · 花色流光</h2><span>按牌序点亮，最后显出花色</span></div></div>';
+    html += '<div class="member-suit-preview-stage">' + renderResultCards(straightFlushCards, straightFlushVariant, true) + '</div>';
+    html += memberPreviewReplayButton('suit', '同花顺') + '</section>';
+    html += renderMemberSeatPreview('banker', '升庄 · 金徽落位', '金徽翻转，落位时荡开光环', '♛', '庄家阿杰');
+    html += renderMemberSeatPreview('join', '入座 · 沿桌追光', '金光跑过桌沿，点亮头像和昵称', '✦', '会员小林');
+    html += '</div>';
+
+    html += '<h2 class="member-preview-comparison-title">豹子效果对比</h2>';
+    html += '<div class="member-highlight-preview-showcase member-highlight-preview-comparison">';
+    html += '<section class="member-highlight-preview-card member-highlight-preview-leopard" data-preview-effect="leopard" data-member-highlight="' + escHtml(threeOfAKindVariant) + '">';
     html += '<div class="member-highlight-preview-card-heading"><span class="member-highlight-preview-icon">♛</span>';
-    html += '<div><h2>豹子</h2><span>琥珀铜金高亮</span></div></div>';
+    html += '<div><h2>豹子 · VAP</h2><span>逐张亮牌、金色豹影与冲击波</span></div></div>';
+    html += renderResultCards(threeOfAKindCards, threeOfAKindVariant, true);
+    html += memberPreviewReplayButton('leopard', 'VAP豹子') + '</section>';
+
+    html += '<section class="member-highlight-preview-card" data-preview-effect="legacy" data-member-highlight="' + escHtml(threeOfAKindVariant) + '">';
+    html += '<div class="member-highlight-preview-card-heading"><span class="member-highlight-preview-icon">♛</span>';
+    html += '<div><h2>豹子 · 原版</h2><span>琥珀铜金高亮</span></div></div>';
     html += renderResultCards(threeOfAKindCards, threeOfAKindVariant);
-    html += '</section>';
+    html += memberPreviewReplayButton('legacy', '原版豹子') + '</section>';
+
     html += '</div>';
 
     html += '<div class="member-highlight-preview-controls">';
-    html += '<button class="btn btn-primary member-highlight-preview-button" onclick="App.replayMemberHighlightPreview()">✨ 重播粒子</button>';
+    html += '<button class="btn btn-primary member-highlight-preview-button" onclick="App.replayMemberHighlightPreview()">重播特效</button>';
     html += '<label class="member-highlight-preview-motion-toggle">';
     html += '<input type="checkbox" id="member-highlight-preview-motion" onchange="App.toggleMemberHighlightPreviewReducedMotion(this.checked)"' + (reducedMotion ? ' checked' : '') + '>';
-    html += '<span><strong>模拟减少动态效果</strong><small>关闭流光和粒子，仅保留静态金色高亮</small></span>';
+    html += '<span><strong>模拟减少动态效果</strong><small>关闭动画，仅保留静态金色高亮</small></span>';
     html += '</label>';
     html += '<button class="btn btn-secondary member-highlight-preview-button" onclick="App.backToLobbyFromMemberHighlightPreview()">返回大厅</button>';
     html += '</div>';
@@ -1647,13 +2015,22 @@
     }
     html += '<div class="member-highlight-preview-footnote">此页面只展示前端视觉，不会创建房间或修改任何牌局数据。</div>';
     html += '</div></div>';
+    if (stopPreviewArrival) stopPreviewArrival();
+    stopPreviewArrival = null;
+    window.MemberLeopardEffect.clear();
+    clearPropAnimations();
     $app().innerHTML = html;
+    $app().querySelectorAll('.member-seat-preview').forEach(playMemberPreviewEffect);
+    window.MemberLeopardEffect.mount($app());
   }
 
   App.replayMemberHighlightPreview = function () {
     var preview = $('.member-highlight-preview');
     var reducedMotion = !!(preview && preview.getAttribute('data-reduced-motion') === 'true');
     renderMemberHighlightPreview(reducedMotion);
+    var firstArrival = $('.member-arrival-preview');
+    firstArrival.scrollIntoView({ block: 'start' });
+    playMemberPreviewEffect(firstArrival);
   };
 
   App.toggleMemberHighlightPreviewReducedMotion = function (checked) {

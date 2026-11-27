@@ -317,7 +317,7 @@
     var t14_1 = register(G14, '仅会员同花顺/豹子命中特效');
     var t14_2 = register(G14, '同花顺结果 DOM 与动画样式正确');
     var t14_3 = register(G14, '豹子变体与普通玩家降级正确');
-    var t14_4 = register(G14, '公开预览页展示两种真实三牌效果');
+    var t14_4 = register(G14, '公开预览页展示同花顺与两种豹子效果');
     var t14_5 = register(G14, '预览页支持重播与静态模式');
 
     updateUI();
@@ -1362,14 +1362,29 @@
         var previewRouteDom = await ms(t14_4, async function () {
           window.location.hash = '/member-highlight-preview';
           await delay(30);
+          var vapAssetStatuses = await Promise.all([
+            httpGet('/vendor/vap.min.js'),
+            httpGet('/assets/member/leopard.vap.mp4'),
+            httpGet('/assets/member/arrival.vap.mp4'),
+            httpGet('/assets/member/arrival.vap.json'),
+            httpGet('/assets/member/arrival-previews/crest.mp4'),
+            httpGet('/assets/member/arrival-previews/crest.json'),
+            httpGet('/assets/member/arrival-poster.webp')
+          ]);
           var preview = document.querySelector('.member-highlight-preview');
-          var groups = preview ? Array.from(preview.querySelectorAll('.member-highlight-preview-card')) : [];
+          var groups = preview ? Array.from(preview.querySelectorAll('.member-highlight-preview-card[data-member-highlight]')) : [];
           return {
+            vapAssetStatuses: vapAssetStatuses,
             hasPreview: !!preview,
             denied: !!document.querySelector('.test-denied'),
             straightFlush: !!document.querySelector('.result-hand-highlight--straight-flush'),
             threeOfAKind: !!document.querySelector('.result-hand-highlight--three-of-a-kind'),
             particleLayers: document.querySelectorAll('.result-hand-highlight-particles').length,
+            leopardLayers: document.querySelectorAll('.result-leopard-effect').length,
+            arrivalPreviews: preview.querySelectorAll('.member-arrival-gallery [data-preview-asset] .member-arrival-poster').length,
+            tableEffects: preview.querySelectorAll('.table-effect-gallery [data-table-effect]').length,
+            suit: preview.querySelector('.member-suit-mark').textContent,
+            seatDemos: preview.querySelectorAll('.member-seat-preview .member-seat-effect').length,
             cardCounts: groups.map(function (group) { return group.querySelectorAll('.card-with-label').length; }),
             labels: groups.map(function (group) {
               return Array.from(group.querySelectorAll('.card-label-mini')).map(function (label) {
@@ -1380,15 +1395,17 @@
         });
         check(t14_4,
           previewRouteDom.hasPreview && !previewRouteDom.denied &&
+          previewRouteDom.vapAssetStatuses.every(function (status) { return status === 200; }) &&
           previewRouteDom.straightFlush && previewRouteDom.threeOfAKind &&
-          previewRouteDom.particleLayers === 2 &&
-          previewRouteDom.cardCounts.length === 2 && previewRouteDom.cardCounts.every(function (count) { return count === 3; }) &&
+          previewRouteDom.particleLayers === 2 && previewRouteDom.leopardLayers === 1 &&
+          previewRouteDom.arrivalPreviews === 4 && previewRouteDom.tableEffects === 4 && previewRouteDom.suit === '♥' && previewRouteDom.seatDemos === 2 &&
+          previewRouteDom.cardCounts.length === 3 && previewRouteDom.cardCounts.every(function (count) { return count === 3; }) &&
           previewRouteDom.labels.every(function (labels) { return labels === '公/手/万能'; }),
           brief(previewRouteDom));
 
         var previewControls = await ms(t14_5, async function () {
           var before = document.querySelector('.result-hand-highlight--straight-flush');
-          window.App.replayMemberHighlightPreview();
+          window.App.replayMemberEffect('suit');
           var afterReplay = document.querySelector('.result-hand-highlight--straight-flush');
           window.App.toggleMemberHighlightPreviewReducedMotion(true);
           var preview = document.querySelector('.member-highlight-preview');
@@ -1402,13 +1419,18 @@
             animationName: afterStatic && window.getComputedStyle(afterStatic).animationName,
             particleDisplay: particles && window.getComputedStyle(particles).display,
             cardAnimationName: pokerCard && window.getComputedStyle(pokerCard).animationName,
-            checkboxChecked: !!(checkbox && checkbox.checked)
+            checkboxChecked: !!(checkbox && checkbox.checked),
+            leopardHidden: !!preview.querySelector('.result-leopard-effect[hidden]'),
+            arrivalStatic: !preview.querySelector('.member-arrival'),
+            medalAnimation: window.getComputedStyle(preview.querySelector('.member-seat-medal')).animationName,
+            chaseDisplay: window.getComputedStyle(preview.querySelector('.member-seat-comet')).display
           };
         });
         check(t14_5,
           previewControls.nodeReplaced && previewControls.reducedAttribute === 'true' &&
           previewControls.animationName === 'none' && previewControls.particleDisplay === 'none' &&
-          previewControls.cardAnimationName === 'none' && previewControls.checkboxChecked,
+          previewControls.cardAnimationName === 'none' && previewControls.checkboxChecked && previewControls.leopardHidden &&
+          previewControls.arrivalStatic && previewControls.medalAnimation === 'none' && previewControls.chaseDisplay === 'none',
           brief(previewControls));
       } catch (previewErr) {
         if (t14_4.status === 'running' || t14_4.status === 'pending') {

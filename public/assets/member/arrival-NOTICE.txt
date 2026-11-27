@@ -1,0 +1,27 @@
+Tencent VAP Android sample, unmodified video (vapx.mp4), with its embedded VAP configuration exported as JSON.
+https://github.com/Tencent/vap/blob/5d7c9f6789ccc5f384356001b71ef90c876cd95e/Android/PlayerProj/app/src/main/assets/vapx.mp4
+
+Tencent is pleased to support the open source community by making VAP available.
+
+Copyright (C) 2020 Tencent.  All rights reserved.
+
+VAP is licensed under the the MIT except for the third-party components listed below.
+
+Terms of the MIT:
+--------------------------------------------------------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
+(the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished
+to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Preview samples from the same Tencent VAP open-source snapshot (unmodified videos):
+https://github.com/Tencent/vap/blob/5d7c9f6789ccc5f384356001b71ef90c876cd95e/Android/PlayerProj/app/src/main/assets/mask_trunk_demo.mp4
+https://github.com/Tencent/vap/blob/5d7c9f6789ccc5f384356001b71ef90c876cd95e/Android/PlayerProj/app/src/main/assets/demo.mp4
+https://github.com/Tencent/vap/blob/5d7c9f6789ccc5f384356001b71ef90c876cd95e/iOS/QGVAPlayerDemo/Resource/vap.mp4

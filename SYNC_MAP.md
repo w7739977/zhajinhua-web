@@ -43,10 +43,15 @@
 | `app.js` | `public/app.js` → 顶部 `state` 对象 | 全局状态 |
 | — | `public/member-banner-queue.js` + `public/app.js` → `MemberBannerManager` | VIP 横幅队列、去重、跨 room/result 播放与上下文清理（Web 独有） |
 | — | `public/result-member-highlight.js` + `public/app.js` → `renderResultCards()` | 会员同花顺/豹子结果高亮资格与局部牌组结构（Web 独有，不改 RoundResult） |
-| — | `public/app.js` → `/#/member-highlight-preview` / `initMemberHighlightPreviewPage()` | 公开强牌效果预览、粒子重播与手动静态模式（Web 独有，不访问房间 API） |
+| — | `public/app.js` → `/#/member-highlight-preview` / `initMemberHighlightPreviewPage()` | 公开会员特效预览、VAP 与原版豹子比较、单独重播与手动静态模式（Web 独有，不访问房间 API） |
 | `app.wxss` | `public/style.css` → 顶部全局样式 | 全局样式 |
 | — | `public/style.css` → `.member-banner-*` | 赌场盛典黑金横幅、移动端和 reduced-motion（Web 独有） |
-| — | `public/style.css` → `.result-hand-highlight*` / `.member-highlight-preview*` | 会员强牌环绕、一次性粒子、公开预览布局和 reduced-motion 静态降级（Web 独有） |
+| — | `public/member-leopard-effect.js` / `public/assets/member/leopard.vap.mp4` | 会员豹子 VAP 透明动画，按视口触发，播放失败回退 CSS 粒子（Web 独有） |
+| — | `public/app.js` → `playMemberArrival()` / `public/assets/member/arrival-previews/crest.mp4` | 会员首次入房播放蓝紫徽章 VAP 动画，并显示头像与昵称。失败回退原有横幅（Web 独有） |
+| — | `public/style.css` → `.result-hand-highlight*` / `.member-highlight-preview*` | 同花顺花色流光、豹子边框与回退粒子、公开预览和静态降级（Web 独有） |
+| — | `public/app.js` → `playPendingMemberSeatEffects()` / `public/style.css` → `.member-seat-*` | 沿用去重后的会员入座、升庄事件，在房间头像处播放对应动效（Web 独有） |
+| — | `public/app.js` → `memberActionEffectMarkup()` / `public/style.css` → `.member-action-*` | 用现有会员下注／开牌事件播放筹码落桌与牌背翻转（Web 独有） |
+| — | `public/app.js` → `playPropFlight()` / `playPropImpact()` / `public/style.css` → `.prop-burst*` | 用现有道具广播播放飞行、双层冲击波、蛋壳与浆液飞溅（Web 独有） |
 
 ### 测试文件（Web 独有）
 
@@ -284,6 +289,6 @@ CSS 类名两版保持一致，便于视觉联动调整：
 - [ ] 新增瞬时 Socket 事件 → 记录事件名、身份边界、是否写 `room` / 触发 `roomUpdate`，并明确小程序是否同步
 - [ ] 新增页面/功能 → 两边同时新增对应文件/路由/模板
 
-> **注意**：在线状态追踪、离线托管、中途观战、保留手牌、踢人功能（仅房主、任意时刻、踢中庄家自动迁移）、部署后自动化测试、**邀请直链先入桌（`renderPendingJoin` + `joinRoomFromInvite`）**、**鸡蛋/西红柿瞬时互动（`throwProp` / `propThrown`）**、**VIP 会员横幅（`memberBanner`）**、**会员同花顺/豹子结果特效（`result-member-highlight.js`）** 目前仅 Web 版实现。道具、会员横幅与会员强牌特效都不属于两端共享房间历史；强牌特效只关联现有 `handType` 与 Web-only `memberLevel`，不修改 `RoundResult`；公开预览路由仅使用固定牌面和现有 CSS，不访问 Room/API。小程序版如需对齐，需单独设计可信会员数据源、实时协议与动画方案。
+> **注意**：在线状态追踪、离线托管、中途观战、保留手牌、踢人功能（仅房主、任意时刻、踢中庄家自动迁移）、部署后自动化测试、**邀请直链先入桌（`renderPendingJoin` + `joinRoomFromInvite`）**、**鸡蛋/西红柿瞬时互动（`throwProp` / `propThrown`）**、**VIP 会员横幅（`memberBanner`）**、**会员同花顺/豹子结果特效（`result-member-highlight.js`）** 目前仅 Web 版实现。道具、会员横幅与会员强牌特效都不属于两端共享房间历史；强牌特效只关联现有 `handType` 与 Web-only `memberLevel`，不修改 `RoundResult`；公开预览路由使用固定牌面、本地 CSS 和 VAP 视频，不访问 Room/API。小程序版如需对齐，需单独设计可信会员数据源、实时协议与动画方案。
 >
 > **牌组**：Web 版已在 `executeResetRound` 实现 **全开全胜过庄（`passDealer`）后必洗 52 张**；小程序 `resetRound` 云函数若规则一致，须在 `passDealer` 时同样整副洗牌并清空本局手牌，避免与 Web 行为不一致。
