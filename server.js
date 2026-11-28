@@ -1,5 +1,7 @@
 const express = require('express');
 const http = require('http');
+const fs = require('fs');
+const { createHash } = require('crypto');
 const { Server } = require('socket.io');
 const path = require('path');
 const { loadMemberProfiles, applyMemberProfile } = require('./member-banner-core');
@@ -10,14 +12,45 @@ const memberProfiles = loadMemberProfiles(process.env.MEMBER_PROFILES_JSON, cons
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+const recentMemberArrivals = new WeakMap();
 const memberBannerEvents = createMemberBannerEvents({
   emit: function (roomId, event) {
     io.to(`room:${roomId}`).emit('memberBanner', event);
   }
 });
 
+const publicDir = path.join(__dirname, 'public');
+const releaseHash = createHash('sha256');
+
+function hashReleaseFiles(directory) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const filename = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      hashReleaseFiles(filename);
+    } else if (entry.isFile()) {
+      const content = fs.readFileSync(filename);
+      releaseHash.update(JSON.stringify([path.relative(__dirname, filename), content.length]));
+      releaseHash.update(content);
+    }
+  }
+}
+
+hashReleaseFiles(publicDir);
+releaseHash.update(fs.readFileSync(path.join(__dirname, 'package-lock.json')));
+const appVersion = releaseHash.digest('hex').slice(0, 16);
+const appShell = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
+  .replaceAll('__APP_VERSION__', appVersion);
+
+function sendAppShell(req, res) {
+  res.set('Cache-Control', 'no-store').type('html').send(appShell);
+}
+
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.get(['/', '/index.html'], sendAppShell);
+app.get('/app-version.json', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ version: appVersion });
+});
+app.use(express.static(publicDir, { index: false }));
 app.get('/vendor/vap.min.js', (req, res) => {
   res.sendFile(require.resolve('video-animation-player/dist/vap.min.js'));
 });
@@ -572,6 +605,10 @@ app.post('/api/joinRoom', (req, res) => {
 
     room.updatedAt = new Date();
     broadcastRoom(roomId);
+    if (memberBanners.length) {
+      const arrivals = recentMemberArrivals.get(room) || [];
+      recentMemberArrivals.set(room, arrivals.concat(memberBanners).slice(-8));
+    }
     memberBannerEvents.emitBatch(roomId, memberBanners);
     res.json({
       ok: true, openId: playerId,
@@ -862,7 +899,11 @@ io.on('connection', (socket) => {
   let socketPlayerId = null;
   let socketRoomId = null;
 
-  socket.on('joinRoom', async (roomId, playerId, callback) => {
+  socket.on('joinRoom', async (roomId, playerId, options, callback) => {
+    if (typeof options === 'function') {
+      callback = options;
+      options = null;
+    }
     try {
       await socket.join(`room:${roomId}`);
       const room = roomStore.get(roomId);
@@ -886,7 +927,15 @@ io.on('connection', (socket) => {
         room.updatedAt = new Date();
         broadcastRoom(roomId);
       }
-      if (typeof callback === 'function') callback({ ok: true, member: true });
+      if (typeof callback === 'function') {
+        const reply = { ok: true, member: true };
+        if (options && options.catchUpArrivals === true && room.ownerOpenId === playerId) {
+          const cutoff = Date.now() - 12000;
+          reply.memberBanners = (recentMemberArrivals.get(room) || []).filter(event =>
+            event.createdAt >= cutoff && room.players.some(player => player.openId === event.playerId));
+        }
+        callback(reply);
+      }
     } catch (err) {
       if (typeof callback === 'function') callback({ ok: false, code: 'JOIN_FAILED', message: err.message });
     }
@@ -1015,9 +1064,7 @@ app.post('/api/_cleanTestRooms', (req, res) => {
 });
 
 // SPA fallback
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+app.get('*', sendAppShell);
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {

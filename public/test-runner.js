@@ -1101,10 +1101,16 @@
         bannerSocket.off('memberBanner', recordJoinBanner);
         var joinResponse = joinValues[0];
         var joinEvent = joinValues[2];
+        var catchUp = await emitArgsWithAck(bannerSocket, 'joinRoom', [
+          bannerRoom.roomId, bannerOwnerId, { catchUpArrivals: true }
+        ]);
         check(t13_2, joinResponse.ok && joinResponse.memberBanners.length === 1 &&
           joinResponse.memberBanners[0].eventId === joinEvent.eventId &&
-          joinOrder[0] === 'roomUpdate' && joinOrder[1] === 'memberBanner',
-          'order=' + joinOrder.join('>') + ' http=' + brief(joinResponse.memberBanners) + ' socket=' + brief(joinEvent));
+          joinOrder[0] === 'roomUpdate' && joinOrder[1] === 'memberBanner' &&
+          catchUp.ok && catchUp.memberBanners.length === 1 &&
+          catchUp.memberBanners[0].eventId === joinEvent.eventId,
+          'order=' + joinOrder.join('>') + ' http=' + brief(joinResponse.memberBanners) +
+          ' socket=' + brief(joinEvent) + ' catchUp=' + brief(catchUp));
 
         var noRejoinEvent = expectNoEvent(bannerSocket, 'memberBanner', function (event) {
           return event && event.roomId === bannerRoom.roomId && event.playerId === bannerVipId && event.type === 'join';

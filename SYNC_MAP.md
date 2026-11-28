@@ -146,7 +146,7 @@
 |---|---|---|
 | 监听房间变化 | `db.collection('rooms').where({roomId}).watch()` | `socket.on('roomUpdate', callback)` |
 | 触发更新 | 云函数写入数据库后 watch 自动触发 | API 路由调用 `broadcastRoom(roomId)` |
-| 断线重连 | `onError` → 3秒后 `_createWatcher()` | Socket.IO 自动重连 + `reconnect` 事件 |
+| 断线重连 | `onError` → 3秒后 `_createWatcher()` | Socket.IO 自动重连后在 `connect` 事件重新订阅当前房间 |
 | 切后台恢复 | 小程序 `onShow()` 重新 `_createWatcher()` | `visibilitychange` → 重新 `joinRoom` + `fetchRoom()` |
 | 在线状态追踪 | — | Socket `disconnect` → 60s 宽限 → 离线自动处理 |
 | 离线托管(下注) | — | 自动下注 1，标记 `autoBet` |

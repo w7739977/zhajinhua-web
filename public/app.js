@@ -335,6 +335,7 @@
 
   var socket = null;
   var currentSocketRoom = null;
+  var newRoomAwaitingSubscription = null;
   var propMenuLayer = null;
   var propMenuTargetId = null;
   var activePropNodes = [];
@@ -365,6 +366,7 @@
   function initSocket() {
     if (socket) return;
     socket = io({ reconnectionDelay: 1000, reconnectionDelayMax: 5000 });
+    var hasConnected = false;
 
     socket.on('roomUpdate', function (room) {
       if (state.currentPage === 'room' && room.roomId === state.roomId) {
@@ -400,26 +402,43 @@
       }
     });
 
-    socket.on('reconnect', function () {
-      if (currentSocketRoom) {
-        socket.emit('joinRoom', currentSocketRoom, state.playerId);
-        if (state.currentPage === 'room') fetchRoom();
-      }
+    // Socket.IO emits connect on the initial connection and after each reconnect.
+    socket.on('connect', function () {
+      var reconnecting = hasConnected;
+      hasConnected = true;
+      var roomId = currentSocketRoom;
+      if (!roomId) return;
+      subscribeSocketRoom(roomId, reconnecting);
+    });
+  }
+
+  function subscribeSocketRoom(roomId, refresh) {
+    var catchUp = newRoomAwaitingSubscription === roomId;
+    if (!catchUp && !refresh) {
+      socket.emit('joinRoom', roomId, state.playerId);
+      return;
+    }
+    socket.emit('joinRoom', roomId, state.playerId, { catchUpArrivals: catchUp }, function (reply) {
+      if (!reply || !reply.ok || currentSocketRoom !== roomId) return;
+      if (catchUp && newRoomAwaitingSubscription === roomId) newRoomAwaitingSubscription = null;
+      var arrivals = reply.memberBanners || [];
+      if ((refresh || arrivals.length) && state.currentPage === 'room') fetchRoom();
+      MemberBannerManager.enqueueMany(arrivals);
     });
   }
 
   function joinSocketRoom(roomId) {
     if (!socket) return;
-    if (currentSocketRoom && currentSocketRoom !== roomId) {
+    if (socket.connected && currentSocketRoom && currentSocketRoom !== roomId) {
       socket.emit('leaveRoom', currentSocketRoom);
     }
     currentSocketRoom = roomId;
-    socket.emit('joinRoom', roomId, state.playerId);
+    if (socket.connected) subscribeSocketRoom(roomId, false);
   }
 
   function leaveSocketRoom() {
     if (!socket || !currentSocketRoom) return;
-    socket.emit('leaveRoom', currentSocketRoom);
+    if (socket.connected) socket.emit('leaveRoom', currentSocketRoom);
     currentSocketRoom = null;
   }
 
@@ -827,6 +846,9 @@
     state.currentPage = route.page;
 
     if (!preserveMemberBanners) MemberBannerManager.clear('route-change');
+    if (newRoomAwaitingSubscription && route.roomId !== newRoomAwaitingSubscription) {
+      newRoomAwaitingSubscription = null;
+    }
     if (!nextHasRoomContext || !state.pendingMemberBanners ||
         state.pendingMemberBanners.roomId !== String(route.roomId || '')) {
       state.pendingMemberBanners = null;
@@ -938,6 +960,7 @@
     }).then(function (result) {
       hideLoading();
       if (!result.ok) { showToast(result.message || '创建失败'); return; }
+      newRoomAwaitingSubscription = result.roomId;
       stageMemberBanners(result.roomId, result.memberBanners);
       navigate('/room/' + result.roomId + '/owner');
     }).catch(function () {
@@ -2090,16 +2113,39 @@
   // Init
   // ============================================================
 
+  var runningVersion = $('meta[name="app-version"]');
+  var versionCheckInProgress = false;
+
+  function checkAppVersion() {
+    if (!runningVersion || versionCheckInProgress || document.visibilityState !== 'visible') return;
+    versionCheckInProgress = true;
+    fetch('/app-version.json', { cache: 'no-store' }).then(function (response) {
+      return response.ok ? response.json() : null;
+    }).then(function (release) {
+      if (!release || !release.version || release.version === runningVersion.content) return;
+      if (state.currentPage === 'room' && ['dealing', 'betting', 'opening'].includes(state.status)) return;
+      window.location.reload();
+    }).catch(function () {
+      // A transient connection error should leave the current page usable.
+    }).finally(function () {
+      versionCheckInProgress = false;
+    });
+  }
+
   preloadPropAssets();
   initSocket();
   window.addEventListener('hashchange', handleRoute);
   handleRoute();
+  window.setInterval(checkAppVersion, 30000);
+  window.addEventListener('focus', checkAppVersion);
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) checkAppVersion();
+  });
 
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState !== 'visible') return;
-    if (socket && currentSocketRoom) {
-      socket.emit('joinRoom', currentSocketRoom, state.playerId);
-    }
+    checkAppVersion();
+    if (currentSocketRoom) joinSocketRoom(currentSocketRoom);
     if (state.currentPage === 'room' && state.roomId) {
       fetchRoom();
     }
