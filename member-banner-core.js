@@ -17,6 +17,11 @@ const DEFAULT_MEMBER_PROFILES = {
     memberLevel: 'vip',
     bannerTheme: 'casino_spectacle',
     privilegeFlags: DEFAULT_PRIVILEGE_FLAGS.slice()
+  },
+  '鱼jb': {
+    memberLevel: 'vip',
+    bannerTheme: 'casino_spectacle',
+    privilegeFlags: DEFAULT_PRIVILEGE_FLAGS.slice()
   }
 };
 
