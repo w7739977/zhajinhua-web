@@ -1324,7 +1324,13 @@ input, textarea {
   transition: transform 0.1s;
 }
 
-.bet-chip:active { transform: scale(0.92); }
+.bet-chip:not(:disabled):active { transform: scale(0.92); }
+
+.bet-chip:disabled {
+  filter: grayscale(1);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 
 @keyframes cardReveal {
   0% { opacity: 0; transform: translateY(7px) scale(0.92); }

@@ -13,6 +13,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 const recentMemberArrivals = new WeakMap();
+const previousBets = new WeakMap();
 const memberBannerEvents = createMemberBannerEvents({
   emit: function (roomId, event) {
     io.to(`room:${roomId}`).emit('memberBanner', event);
@@ -221,6 +222,7 @@ function sanitizeRoom(room) {
       hasDealt: p.hasDealt,
       card: p.card,
       bet: p.bet,
+      previousBet: previousBets.get(p) ?? null,
       score: p.score,
       spectating: p.spectating || false,
       offline: p.offline || false,
@@ -288,7 +290,7 @@ function handleOfflineExpiry(roomId, playerId) {
 
   if (status === 'betting') {
     if (playerId !== room.dealerOpenId && p.bet == null) {
-      p.bet = 1;
+      p.bet = previousBets.get(p) === 1 ? 2 : 1;
       p.autoBet = true;
     }
     const nonDealer = roundPlayers.filter(x => x.openId !== room.dealerOpenId);
@@ -447,6 +449,12 @@ function executeOpen(room, roomId, mode, targetOpenIds) {
     mode,
     openedPlayerIds
   };
+
+  // Count each completed betting round, including players whose cards weren't opened.
+  for (const player of roundPlayers) {
+    if (player === dealer || player.bet == null) continue;
+    previousBets.set(player, player.bet);
+  }
 
   room.status = 'opened';
   room.dealerOpenId = nextDealerOpenId;
@@ -719,6 +727,10 @@ app.post('/api/bet', (req, res) => {
     if (playerId === room.dealerOpenId) return res.json({ ok: false, code: 'DEALER_NO_BET', message: '庄家无需下注' });
     if (room.status !== 'betting') return res.json({ ok: false, code: 'NOT_BETTING', message: '当前不在下注阶段' });
     if (players[idx].bet != null) return res.json({ ok: false, code: 'ALREADY_BET', message: '你已经下注了' });
+
+    if (betAmount === previousBets.get(players[idx])) {
+      return res.json({ ok: false, code: 'REPEATED_BET_AMOUNT', message: `上次下注是 ${betAmount} 杯，请选其他杯数` });
+    }
 
     players[idx].bet = betAmount;
 

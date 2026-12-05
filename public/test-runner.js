@@ -238,6 +238,8 @@
     var t2_1 = register(G2, '单人发牌被拒(≥2人)');
     var t2_2 = register(G2, '非庄发牌被拒');
     var t2_3 = register(G2, '庄家下注被拒');
+    var t2_4 = register(G2, '第二局不能重复各自上一局杯数');
+    var t2_5 = register(G2, '第三局禁用第二局杯数，可再选第一局杯数');
 
     var t3_1 = register(G3, '选择开B,C未选');
     var t3_2 = register(G3, 'C保留手牌');
@@ -346,9 +348,14 @@
     }
 
     async function betAll(ids, dl, rid, amt) {
-      var nd = getNonDealer(ids, dl);
+      var snapshot = await post('getRoom', { playerId: dl, roomId: rid });
+      var nd = snapshot.room.players.filter(function (p) {
+        return p.openId !== dl && p.bet == null && ids.indexOf(p.openId) >= 0;
+      });
       for (var i = 0; i < nd.length; i++) {
-        await post('bet', { playerId: nd[i], roomId: rid, bet: amt || 1 });
+        var amount = amt || 1;
+        if (amount === nd[i].previousBet) amount = amount === 1 ? 2 : 1;
+        await post('bet', { playerId: nd[i].openId, roomId: rid, bet: amount });
       }
     }
 
@@ -420,10 +427,21 @@
       check(t2_3, !r2_3.ok && r2_3.code === 'DEALER_NO_BET',
         'ok=' + r2_3.ok + ' code=' + r2_3.code + ' (expect DEALER_NO_BET)');
 
+      var repeatedBetB = await post('bet', { playerId: B, roomId: roomId, bet: 2 });
+      var repeatedBetC = await post('bet', { playerId: C, roomId: roomId, bet: 3 });
+      var newBetB = await post('bet', { playerId: B, roomId: roomId, bet: 1 });
+      var newBetC = await post('bet', { playerId: C, roomId: roomId, bet: 2 });
+      check(t2_4, repeatedBetB.code === 'REPEATED_BET_AMOUNT' && repeatedBetC.code === 'REPEATED_BET_AMOUNT' &&
+        newBetB.ok && newBetC.ok && newBetC.room.status === 'opening',
+        'B=' + repeatedBetB.code + '/' + newBetB.ok + ' C=' + repeatedBetC.code + '/' + newBetC.ok);
       dealer = await finishRound(dealer, roomId, [A, B, C]);
 
       // =============== G3: 选择开牌+保留手牌 ===============
       await post('deal', { playerId: dealer, roomId: roomId });
+      var secondRepeatedBet = await post('bet', { playerId: B, roomId: roomId, bet: 1 });
+      var firstBetAgain = await post('bet', { playerId: B, roomId: roomId, bet: 2 });
+      check(t2_5, secondRepeatedBet.code === 'REPEATED_BET_AMOUNT' && firstBetAgain.ok,
+        'repeat=' + secondRepeatedBet.code + ' newBet=' + firstBetAgain.ok);
       var nd3 = getNonDealer([A, B, C], dealer);
       await betAll([A, B, C], dealer, roomId, 1);
       var targetB = nd3[0], targetC = nd3[1];
@@ -469,8 +487,7 @@
       check(t4_3, !r4_3r.ok && r4_3r.code === 'SPECTATING',
         'ok=' + r4_3r.ok + ' code=' + r4_3r.code + ' (expect SPECTATING)');
 
-      var nd4a = getNonDealer([A, B, C], dealer);
-      for (var i4 = 0; i4 < nd4a.length; i4++) await post('bet', { playerId: nd4a[i4], roomId: roomId, bet: 1 });
+      await betAll([A, B, C], dealer, roomId, 1);
       var ro3 = await post('open', { playerId: dealer, roomId: roomId, mode: 'openAllNoPass', selectedOpenIds: [] });
       if (ro3.ok) dealer = ro3.roundResult.nextDealerOpenId;
       var rr3 = await ms(t4_4, function () { return post('resetRound', { playerId: dealer, roomId: roomId }); });
@@ -481,8 +498,7 @@
 
       // =============== G5: 权限控制 ===============
       await post('deal', { playerId: dealer, roomId: roomId });
-      var nd5 = getNonDealer([A, B, C, D], dealer);
-      for (var i5 = 0; i5 < nd5.length; i5++) await post('bet', { playerId: nd5[i5], roomId: roomId, bet: 1 });
+      await betAll([A, B, C, D], dealer, roomId, 1);
       var ro4 = await post('open', { playerId: dealer, roomId: roomId, mode: 'openAllNoPass', selectedOpenIds: [] });
       var nd5d = ro4.ok ? ro4.roundResult.nextDealerOpenId : dealer;
 
@@ -526,7 +542,7 @@
       var remainIds7 = rRoom7.ok ? rRoom7.room.players.map(function (p) { return p.openId; }) : [A, B, C];
       await post('deal', { playerId: dealer, roomId: roomId });
       var nd7 = getNonDealer(remainIds7, dealer);
-      for (var i7 = 0; i7 < nd7.length; i7++) await post('bet', { playerId: nd7[i7], roomId: roomId, bet: 2 });
+      await betAll(remainIds7, dealer, roomId, 2);
       var r7_1r = await ms(t7_1, function () { return post('open', { playerId: dealer, roomId: roomId, mode: 'openAll', selectedOpenIds: [] }); });
       check(t7_1, r7_1r.ok, 'ok=' + r7_1r.ok + ' code=' + r7_1r.code);
       check(t7_2, r7_1r.ok && r7_1r.roundResult && r7_1r.roundResult.openedPlayerIds.length === nd7.length,
@@ -567,7 +583,7 @@
       var r8_6r = await ms(t8_6, function () { return post('open', { playerId: nd8[0], roomId: roomId, mode: 'openAll' }); });
       check(t8_6, !r8_6r.ok && r8_6r.code === 'NOT_DEALER', 'code=' + r8_6r.code);
 
-      for (var i8 = 0; i8 < nd8.length; i8++) await post('bet', { playerId: nd8[i8], roomId: roomId, bet: 1 });
+      await betAll(currentIds8, dealer, roomId, 1);
       await post('open', { playerId: dealer, roomId: roomId, mode: 'openAllNoPass', selectedOpenIds: [] });
       var rGetRoom2 = await post('getRoom', { playerId: dealer, roomId: roomId });
       if (rGetRoom2.ok) dealer = rGetRoom2.room.dealerOpenId;
@@ -584,8 +600,7 @@
       var s9 = Date.now();
       for (var ix = 0; ix < 16; ix++) {
         await post('deal', { playerId: d2, roomId: rid2 });
-        var nd9 = d2 === X1 ? X2 : X1;
-        await post('bet', { playerId: nd9, roomId: rid2, bet: 1 });
+        await betAll([X1, X2], d2, rid2, 1);
         var or9 = await post('open', { playerId: d2, roomId: rid2, mode: 'openAllNoPass', selectedOpenIds: [] });
         d2 = or9.roundResult ? or9.roundResult.nextDealerOpenId : d2;
         var rr9 = await post('resetRound', { playerId: d2, roomId: rid2 });

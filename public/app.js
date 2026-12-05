@@ -1126,6 +1126,7 @@
         hasDealt: p.hasDealt === true,
         card: p.card || null,
         bet: p.bet != null ? p.bet : null,
+        previousBet: [1, 2, 3].includes(p.previousBet) ? p.previousBet : null,
         score: p.score != null ? p.score : 0,
         spectating: p.spectating || false,
         offline: p.offline || false,
@@ -1355,11 +1356,14 @@
         html += '<div class="bet-bar"><span class="status-text">等待玩家下注...</span></div>';
       } else if (state.hasBet) {
         html += '<div class="bet-bar"><span class="status-text">已下注 ' + (self && self.bet) + ' 杯，等待其他玩家</span></div>';
-      } else {
-        html += '<div class="bet-picker"><span class="bet-label">选择注码</span><div class="bet-options">';
-        html += '<div class="bet-chip" onclick="App.bet(1)">1</div>';
-        html += '<div class="bet-chip" onclick="App.bet(2)">2</div>';
-        html += '<div class="bet-chip" onclick="App.bet(3)">3</div>';
+      } else if (state.canBet) {
+        var previousBet = self.previousBet;
+        var betLabel = previousBet == null ? '选择注码' : '上次下注 ' + previousBet + ' 杯，请选其他杯数';
+        html += '<div class="bet-picker"><span class="bet-label">' + betLabel + '</span><div class="bet-options">';
+        [1, 2, 3].forEach(function (amount) {
+          var action = amount === previousBet ? ' disabled' : ' onclick="App.bet(' + amount + ')"';
+          html += '<button type="button" class="bet-chip" aria-label="下注 ' + amount + ' 杯"' + action + '>' + amount + '</button>';
+        });
         html += '</div></div>';
       }
       html += '</div>';

@@ -149,7 +149,7 @@
 | 断线重连 | `onError` → 3秒后 `_createWatcher()` | Socket.IO 自动重连后在 `connect` 事件重新订阅当前房间 |
 | 切后台恢复 | 小程序 `onShow()` 重新 `_createWatcher()` | `visibilitychange` → 重新 `joinRoom` + `fetchRoom()` |
 | 在线状态追踪 | — | Socket `disconnect` → 60s 宽限 → 离线自动处理 |
-| 离线托管(下注) | — | 自动下注 1，标记 `autoBet` |
+| 离线托管(下注) | — | 上次下 1 杯时自动下 2 杯，其余情况自动下 1 杯，标记 `autoBet` |
 | 离线托管(庄家) | — | 自动全开不过庄 / 自动 resetRound |
 | 中途加入观战 | — | `joinRoom` → `spectating: true`，下轮自动参与 |
 | 选择开牌保留手牌 | — | `resetRound` 保留未选中玩家 `card`，标记 `retainedCard` |
@@ -220,6 +220,8 @@ Web `sanitizeRoom()` 额外返回会员显示字段：
 memberLevel, bannerTheme, privilegeFlags[]
 ```
 这些字段由 Web 服务端昵称白名单决定；小程序目前没有对应会员系统。横幅等待队列、eventId 记录和下注冷却均为进程/客户端瞬时状态，**不得写入 Room 或 RoundResult**。
+
+网页通过 `sanitizeRoom()` 返回每位玩家的 `previousBet`（`null` 或 1–3），记录最近一局已开牌时的闲家下注杯数，下一次下注时将该杯数置灰。该字段仅用于网页。
 
 RoundResult 对象：
 ```
