@@ -113,6 +113,7 @@
   // ============================================================
 
   var MEMBER_ARRIVAL_ASSET = '/assets/member/arrival-previews/crest';
+  var MEMBER_BANKER_ASSET = '/assets/member/arrival-previews/wings';
   var MEMBER_BANNER_PRIORITIES = {
     banker: 40,
     open_card: 30,
@@ -124,6 +125,7 @@
     maxSeen: 100
   });
   var memberBannerActiveNode = null;
+  var stopBannerBanker = null;
   var stopBannerArrival = null;
   var stopPreviewArrival = null;
   var memberArrivalConfigs = new Map();
@@ -150,6 +152,8 @@
   }
 
   function removeActiveMemberBanner() {
+    if (stopBannerBanker) stopBannerBanker();
+    stopBannerBanker = null;
     if (memberBannerCompletionTimer != null) {
       clearTimeout(memberBannerCompletionTimer);
       memberBannerCompletionTimer = null;
@@ -200,9 +204,9 @@
     }
 
     var layer = document.createElement('div');
-    layer.className = 'member-banner-layer';
+    layer.className = 'member-banner-layer member-banner-layer--' + event.type;
     var banner = document.createElement('div');
-    banner.className = 'member-banner member-banner--casino-spectacle';
+    banner.className = 'member-banner member-banner--casino-spectacle member-banner--' + event.type;
     banner.setAttribute('role', 'status');
     banner.setAttribute('aria-live', 'polite');
 
@@ -212,7 +216,7 @@
     ornamentBottom.className = 'member-banner-ornament ornament-bottom';
     var crown = document.createElement('span');
     crown.className = 'member-banner-crown';
-    crown.textContent = '♛';
+    crown.textContent = { banker: '♛', bet: '✦', open_card: '♠', join: '♛' }[event.type];
     var copy = document.createElement('div');
     copy.className = 'member-banner-copy';
     var message = document.createElement('div');
@@ -243,9 +247,15 @@
 
     memberBannerActiveNode = layer;
     memberBannerActiveElement = banner;
-    if (event.type === 'join' && state.currentPage === 'room') {
+    if (event.type === 'join') {
       if (stopBannerArrival) stopBannerArrival();
       stopBannerArrival = playMemberArrival(document.body, event.nickname, layer);
+    } else if (event.type === 'banker') {
+      var wings = document.createElement('span');
+      wings.className = 'member-banker-wings';
+      wings.setAttribute('aria-hidden', 'true');
+      layer.appendChild(wings);
+      stopBannerBanker = playMemberArrival(wings, event.nickname, null, MEMBER_BANKER_ASSET);
     }
     var completed = false;
     function finish() {
@@ -474,26 +484,41 @@
 
   function playMemberArrival(container, nickname, bannerLayer, assetPath) {
     assetPath = assetPath || MEMBER_ARRIVAL_ASSET;
-    if (!window.MemberVapClip.canPlay() || container.closest('[data-reduced-motion="true"]')) return null;
+    var canPlay = window.MemberVapClip.canPlay() && !container.closest('[data-reduced-motion="true"]');
+    if (!canPlay && !bannerLayer) return null;
     var stage = document.createElement('div');
     stage.className = 'member-arrival' + (bannerLayer ? ' member-arrival--live' : '') +
       (assetPath === MEMBER_ARRIVAL_ASSET ? ' member-arrival--crest' : '');
     stage.setAttribute('aria-hidden', 'true');
     if (bannerLayer) {
-      stage.innerHTML = '<div class="member-arrival-caption">' +
+      stage.classList.add('has-arrival-poster');
+      bannerLayer.classList.add('has-member-arrival');
+      stage.innerHTML = '<img class="member-arrival-poster" src="' + assetPath + '.webp" alt="">' +
+        '<div class="member-arrival-caption">' +
         renderAvatar(nickname, 22, '') + '<span>' + escHtml(nickname) + '</span></div>';
     }
     container.appendChild(stage);
     var cancel;
     var cancelled = false;
+    var posterTimer;
+    var expires = Date.now() + 3200;
 
     function fallback() {
-      stage.remove();
-      if (bannerLayer) bannerLayer.classList.remove('has-member-arrival');
+      if (!bannerLayer) {
+        stage.remove();
+        return;
+      }
+      stage.classList.remove('is-arrival-playing');
+      posterTimer = setTimeout(function () { stage.remove(); }, Math.max(0, expires - Date.now()));
     }
 
-    loadMemberArrivalConfig(assetPath).then(function (config) {
+    if (!canPlay) fallback();
+    else loadMemberArrivalConfig(assetPath).then(function (config) {
       if (cancelled || !stage.isConnected) return;
+      if (bannerLayer && Date.now() >= expires) {
+        fallback();
+        return;
+      }
       var sources = (config.src || []).map(function (source) { return Object.assign({}, source); });
       var info = config.info;
       if (!sources.length && 60 % info.fps !== 0) {
@@ -514,7 +539,11 @@
         }
       }
       cancel = window.MemberVapClip.play(stage, assetPath + '.mp4', function () {
-        if (bannerLayer) bannerLayer.classList.add('has-member-arrival');
+        if (bannerLayer && Date.now() >= expires) {
+          if (cancel) cancel();
+          fallback();
+          return;
+        }
         stage.classList.add('is-arrival-playing');
       }, function () {
         stage.remove();
@@ -524,8 +553,9 @@
 
     return function () {
       cancelled = true;
+      clearTimeout(posterTimer);
       if (cancel) cancel();
-      fallback();
+      stage.remove();
     };
   }
 
@@ -856,8 +886,6 @@
 
     if (prevPage === 'member-highlight-preview') clearPropAnimations();
     if (prevPage === 'room' && (route.page !== 'room' || route.roomId !== prevRoomId)) {
-      if (stopBannerArrival) stopBannerArrival();
-      stopBannerArrival = null;
       closePropMenu();
       clearPropAnimations();
     }
@@ -1974,7 +2002,18 @@
         window.MemberLeopardEffect.mount($app());
       }
     } else {
-      playMemberSeatEffect(section.querySelector('.avatar-wrap'), type, section.querySelector('.member-seat-preview-table'), true);
+      var seatTable = section.querySelector('.member-seat-preview-table');
+      playMemberSeatEffect(section.querySelector('.avatar-wrap'), type, seatTable, true);
+      if (type === 'banker') {
+        if (stopPreviewArrival) stopPreviewArrival();
+        var wings = seatTable.querySelector('.member-banker-wings');
+        if (!wings) {
+          wings = document.createElement('span');
+          wings.className = 'member-banker-wings';
+          seatTable.appendChild(wings);
+        }
+        stopPreviewArrival = playMemberArrival(wings, '庄家阿杰', null, MEMBER_BANKER_ASSET);
+      }
     }
   }
 
@@ -2008,7 +2047,7 @@
     html += '<div><h2>同花顺 · 花色流光</h2><span>按牌序点亮，最后显出花色</span></div></div>';
     html += '<div class="member-suit-preview-stage">' + renderResultCards(straightFlushCards, straightFlushVariant, true) + '</div>';
     html += memberPreviewReplayButton('suit', '同花顺') + '</section>';
-    html += renderMemberSeatPreview('banker', '升庄 · 金徽落位', '金徽翻转，落位时荡开光环', '♛', '庄家阿杰');
+    html += renderMemberSeatPreview('banker', '升庄 · 金徽落位', '白金双翼展开，金徽落到庄家头像旁', '♛', '庄家阿杰');
     html += renderMemberSeatPreview('join', '入座 · 沿桌追光', '金光跑过桌沿，点亮头像和昵称', '✦', '会员小林');
     html += '</div>';
 
